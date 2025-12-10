@@ -138,9 +138,9 @@ suspicious=0
 
 for cache_dir in "${CACHE_DIRS[@]}"; do
     if [[ -d "$cache_dir" ]]; then
-        count=$(grep -rl "shai-hulud\|Second Coming\|trufflehog.*github" "$cache_dir" 2>/dev/null | wc -l || echo 0)
+        count=$(grep -rl "shai-hulud\|Second Coming\|trufflehog.*github" "$cache_dir" 2>/dev/null | wc -l | tr -d '[:space:]')
         count=${count:-0}
-        if [[ $count -gt 0 ]]; then
+        if [[ -n "$count" && "$count" -gt 0 ]] 2>/dev/null; then
             echo -e "  ${YELLOW}WARNING: Found $count suspicious files in $cache_dir${NC}"
             grep -rl "shai-hulud\|Second Coming\|trufflehog.*github" "$cache_dir" 2>/dev/null | head -5
             suspicious=$((suspicious + count))
@@ -234,8 +234,9 @@ if command -v npm &> /dev/null; then
     fi
 
     # Check for tokens
-    token_count=$(npm token list 2>/dev/null | grep -c "token" || echo "0")
-    if [[ $token_count -gt 0 ]]; then
+    token_count=$(npm token list 2>/dev/null | grep -c "token" | tr -d '[:space:]')
+    token_count=${token_count:-0}
+    if [[ -n "$token_count" && "$token_count" -gt 0 ]] 2>/dev/null; then
         echo -e "  ${YELLOW}INFO: Found $token_count npm tokens - review with 'npm token list'${NC}"
     fi
 else
