@@ -1,5 +1,8 @@
 # npm Security Tools
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Contributions Welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
 Detection and mitigation tools for npm supply chain attacks, specifically targeting the **Shai-Hulud 2.0** worm (November 2025).
 
 ## Background
@@ -23,6 +26,10 @@ Shai-Hulud 2.0 is a self-propagating npm worm that:
 ## Quick Start
 
 ```bash
+# Clone the repository
+git clone https://gitlab.com/DrFrankieD2023/npm-security-tools.git
+cd npm-security-tools
+
 # Make all scripts executable
 chmod +x *.sh
 
@@ -44,6 +51,14 @@ chmod +x *.sh
 # Run CI/CD security check
 ./ci-security-check.sh /path/to/project
 ```
+
+## Requirements
+
+- Bash 4.0+
+- Standard Unix utilities (find, grep, ss)
+- npm (for hardening and audit features)
+- Optional: GitHub CLI (`gh`) for repo scanning
+- Optional: `jq` for JSON parsing in CI checks
 
 ## detect-shai-hulud.sh
 
@@ -125,6 +140,22 @@ Checks include:
 5. Check for unauthorized publishes: `npm access ls-packages`
 6. Rotate cloud provider credentials
 
+## Contributing
+
+Contributions are welcome! Please read our [Contributing Guidelines](CONTRIBUTING.md) and [Code of Conduct](CODE_OF_CONDUCT.md) before submitting a pull request.
+
+### Ways to Contribute
+
+- Report bugs or suggest features via issues
+- Add detection for new malware variants
+- Improve documentation
+- Add support for additional package managers (yarn, pnpm)
+- Write tests
+
+## Security
+
+For security concerns, please see our [Security Policy](SECURITY.md). Do not open public issues for security vulnerabilities.
+
 ## References
 
 - [Datadog Security Labs](https://securitylabs.datadoghq.com/articles/shai-hulud-2.0-npm-worm/)
@@ -134,4 +165,4 @@ Checks include:
 
 ## License
 
-MIT
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
