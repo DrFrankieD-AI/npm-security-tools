@@ -72,6 +72,21 @@ Scans for Shai-Hulud 2.0 indicators of compromise:
 6. **GitHub compromise markers**: Repos with "Second Coming" description
 7. **Credential exfiltration artifacts**: `contents.json`, `environment.json`, `cloud.json`
 
+### Scan Modes
+
+```bash
+# Full scan (recommended) - thorough, may take 10-15 minutes
+./detect-shai-hulud.sh
+
+# Quick scan - skips ~/.cache, faster but less thorough
+./detect-shai-hulud.sh --quick
+
+# Scan specific directory
+./detect-shai-hulud.sh --scan-path /path/to/projects
+```
+
+**Note:** The full scan includes `~/.cache` which can be large. This is intentional - security scanning should be thorough. The `--quick` flag is available for repeated checks but a full scan is recommended at least once.
+
 ### Exit Codes
 
 | Code | Meaning |

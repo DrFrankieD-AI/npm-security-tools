@@ -32,8 +32,9 @@ NC='\033[0m' # No Color
 FOUND=0
 CRITICAL=0
 
-# Default scan path
+# Default scan path and mode
 SCAN_PATH="$HOME"
+QUICK_MODE=false
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -42,12 +43,22 @@ while [[ $# -gt 0 ]]; do
             SCAN_PATH="$2"
             shift 2
             ;;
+        --quick)
+            QUICK_MODE=true
+            shift
+            ;;
         --help|-h)
-            echo "Usage: $0 [--scan-path /path/to/scan]"
+            echo "Usage: $0 [OPTIONS]"
+            echo ""
+            echo "Scans for Shai-Hulud 2.0 npm worm indicators of compromise."
             echo ""
             echo "Options:"
             echo "  --scan-path PATH  Directory to scan (default: \$HOME)"
+            echo "  --quick           Quick scan (skips large cache directories)"
             echo "  --help, -h        Show this help message"
+            echo ""
+            echo "Note: Full scan may take 10-15 minutes. Use --quick for faster"
+            echo "      but less thorough scanning."
             exit 0
             ;;
         *)
@@ -133,18 +144,24 @@ fi
 # [3/7] Scan caches for suspicious strings
 # --------------------------------------------------------------------------
 echo -e "\n${BLUE}[3/7] Scanning caches for suspicious strings...${NC}"
-CACHE_DIRS=("$HOME/.npm" "$HOME/.nvm")  # Skip .cache - too large and slow
+
+if $QUICK_MODE; then
+    echo -e "  ${YELLOW}(Quick mode - scanning npm/nvm/yarn/pnpm only)${NC}"
+    CACHE_DIRS=("$HOME/.npm" "$HOME/.nvm" "$HOME/.yarn" "$HOME/.pnpm-store")
+else
+    echo -e "  ${YELLOW}(Full scan - this may take 10-15 minutes)${NC}"
+    CACHE_DIRS=("$HOME/.cache" "$HOME/.npm" "$HOME/.nvm" "$HOME/.yarn" "$HOME/.pnpm-store")
+fi
 suspicious=0
 
 for cache_dir in "${CACHE_DIRS[@]}"; do
     if [[ -d "$cache_dir" ]]; then
         echo -e "  Scanning $cache_dir..."
-        # Use find with maxdepth and timeout to avoid hanging on large directories
+        # Thorough recursive scan - security over speed
         # Use subshell to isolate pipefail issues
         count=$(
             set +o pipefail
-            timeout 30 find "$cache_dir" -maxdepth 5 -type f \( -name "*.js" -o -name "*.json" \) 2>/dev/null | \
-                xargs -r grep -l "shai-hulud\|Second Coming\|trufflehog.*github" 2>/dev/null | \
+            grep -rl "shai-hulud\|Second Coming\|trufflehog.*github" "$cache_dir" 2>/dev/null | \
                 wc -l | tr -d '[:space:]'
         ) || true
         count=${count:-0}
@@ -152,10 +169,11 @@ for cache_dir in "${CACHE_DIRS[@]}"; do
             echo -e "  ${YELLOW}WARNING: Found $count suspicious files in $cache_dir${NC}"
             (
                 set +o pipefail
-                timeout 10 find "$cache_dir" -maxdepth 5 -type f \( -name "*.js" -o -name "*.json" \) 2>/dev/null | \
-                    xargs -r grep -l "shai-hulud\|Second Coming\|trufflehog.*github" 2>/dev/null | head -5
+                grep -rl "shai-hulud\|Second Coming\|trufflehog.*github" "$cache_dir" 2>/dev/null | head -10
             ) || true
             suspicious=$((suspicious + count))
+        else
+            echo -e "  ${GREEN}OK: $cache_dir clean${NC}"
         fi
     fi
 done
