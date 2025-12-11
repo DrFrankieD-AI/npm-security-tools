@@ -11,28 +11,43 @@ Shai-Hulud 2.0 is a self-propagating npm worm that:
 - Can infect up to 100 npm packages you maintain
 - **Wipes home directory** if it cannot authenticate
 
+## Tools Included
+
+| Script | Purpose |
+|--------|---------|
+| `detect-shai-hulud.sh` | Scan systems for Shai-Hulud 2.0 IOCs |
+| `npm-hardening.sh` | Apply security hardening to npm config |
+| `monitor-npm-network.sh` | Monitor network activity during npm operations |
+| `ci-security-check.sh` | CI/CD pipeline security checks |
+
 ## Quick Start
 
 ```bash
-# Make executable
-chmod +x detect-shai-hulud.sh
+# Make all scripts executable
+chmod +x *.sh
 
-# Run scan on home directory
+# Scan system for malware
 ./detect-shai-hulud.sh
 
-# Scan specific path
+# Scan specific directory
 ./detect-shai-hulud.sh --scan-path /path/to/projects
+
+# Apply npm hardening (dry run)
+./npm-hardening.sh
+
+# Apply npm hardening (for real)
+./npm-hardening.sh --apply
+
+# Monitor npm install network activity
+./monitor-npm-network.sh npm install
+
+# Run CI/CD security check
+./ci-security-check.sh /path/to/project
 ```
 
-## Exit Codes
+## detect-shai-hulud.sh
 
-| Code | Meaning |
-|------|---------|
-| 0 | Clean - no malware detected |
-| 1 | Warnings found - manual investigation recommended |
-| 2 | Critical IOCs found - immediate action required |
-
-## What It Detects
+Scans for Shai-Hulud 2.0 indicators of compromise:
 
 1. **Malicious files**: `setup_bun.js`, `bun_environment.js`
 2. **Known malware hashes**: SHA256 verification against known variants
@@ -42,6 +57,65 @@ chmod +x detect-shai-hulud.sh
 6. **GitHub compromise markers**: Repos with "Second Coming" description
 7. **Credential exfiltration artifacts**: `contents.json`, `environment.json`, `cloud.json`
 
+### Exit Codes
+
+| Code | Meaning |
+|------|---------|
+| 0 | Clean - no malware detected |
+| 1 | Warnings found - manual investigation recommended |
+| 2 | Critical IOCs found - immediate action required |
+
+## npm-hardening.sh
+
+Applies security best practices to npm configuration:
+
+- `ignore-scripts=true` - Disable automatic lifecycle script execution
+- `strict-ssl=true` - Enforce SSL certificate validation
+- `audit-level=moderate` - Set minimum audit severity level
+- `package-lock=true` - Ensure lockfile is always generated
+
+## monitor-npm-network.sh
+
+Real-time network monitoring during npm operations:
+
+```bash
+# Monitor a specific command
+./monitor-npm-network.sh npm install
+
+# Continuous monitoring for 60 seconds
+./monitor-npm-network.sh --watch
+
+# Monitor for 5 minutes
+./monitor-npm-network.sh --watch 300
+```
+
+Flags suspicious connections to:
+- `raw.githubusercontent.com` (payload delivery)
+- `pastebin.com`, `hastebin.com` (data exfil)
+- `ngrok.io`, `webhook.site` (C2 channels)
+
+## ci-security-check.sh
+
+CI/CD pipeline integration for pre-deployment security checks:
+
+```yaml
+# GitLab CI example
+security-check:
+  stage: test
+  script:
+    - ./ci-security-check.sh .
+  allow_failure: false
+```
+
+Checks include:
+- Lockfile presence and integrity
+- Suspicious lifecycle scripts
+- Shai-Hulud specific IOCs
+- npm audit vulnerabilities
+- Typosquatting detection
+- Git-based dependency warnings
+- Package size anomalies
+
 ## If Compromised
 
 1. **Disconnect from network immediately**
@@ -50,21 +124,6 @@ chmod +x detect-shai-hulud.sh
 4. Rotate SSH keys
 5. Check for unauthorized publishes: `npm access ls-packages`
 6. Rotate cloud provider credentials
-
-## Prevention
-
-Add to your `~/.npmrc`:
-
-```ini
-ignore-scripts=true
-```
-
-Then manually run scripts after review:
-
-```bash
-npm ci --ignore-scripts
-npm rebuild
-```
 
 ## References
 
