@@ -133,16 +133,28 @@ fi
 # [3/7] Scan caches for suspicious strings
 # --------------------------------------------------------------------------
 echo -e "\n${BLUE}[3/7] Scanning caches for suspicious strings...${NC}"
-CACHE_DIRS=("$HOME/.cache" "$HOME/.npm" "$HOME/.nvm")
+CACHE_DIRS=("$HOME/.npm" "$HOME/.nvm")  # Skip .cache - too large and slow
 suspicious=0
 
 for cache_dir in "${CACHE_DIRS[@]}"; do
     if [[ -d "$cache_dir" ]]; then
-        count=$(grep -rl "shai-hulud\|Second Coming\|trufflehog.*github" "$cache_dir" 2>/dev/null | wc -l | tr -d '[:space:]')
+        echo -e "  Scanning $cache_dir..."
+        # Use find with maxdepth and timeout to avoid hanging on large directories
+        # Use subshell to isolate pipefail issues
+        count=$(
+            set +o pipefail
+            timeout 30 find "$cache_dir" -maxdepth 5 -type f \( -name "*.js" -o -name "*.json" \) 2>/dev/null | \
+                xargs -r grep -l "shai-hulud\|Second Coming\|trufflehog.*github" 2>/dev/null | \
+                wc -l | tr -d '[:space:]'
+        ) || true
         count=${count:-0}
         if [[ -n "$count" && "$count" -gt 0 ]] 2>/dev/null; then
             echo -e "  ${YELLOW}WARNING: Found $count suspicious files in $cache_dir${NC}"
-            grep -rl "shai-hulud\|Second Coming\|trufflehog.*github" "$cache_dir" 2>/dev/null | head -5
+            (
+                set +o pipefail
+                timeout 10 find "$cache_dir" -maxdepth 5 -type f \( -name "*.js" -o -name "*.json" \) 2>/dev/null | \
+                    xargs -r grep -l "shai-hulud\|Second Coming\|trufflehog.*github" 2>/dev/null | head -5
+            ) || true
             suspicious=$((suspicious + count))
         fi
     fi
@@ -234,7 +246,8 @@ if command -v npm &> /dev/null; then
     fi
 
     # Check for tokens
-    token_count=$(npm token list 2>/dev/null | grep -c "token" | tr -d '[:space:]')
+    token_count=$(npm token list 2>/dev/null | grep -c "token" || echo "0")
+    token_count=$(echo "$token_count" | tr -d '[:space:]')
     token_count=${token_count:-0}
     if [[ -n "$token_count" && "$token_count" -gt 0 ]] 2>/dev/null; then
         echo -e "  ${YELLOW}INFO: Found $token_count npm tokens - review with 'npm token list'${NC}"
