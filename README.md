@@ -3,22 +3,36 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Contributions Welcome](https://img.shields.io/badge/contributions-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-Detection and mitigation tools for npm supply chain attacks, specifically targeting the **Shai-Hulud 2.0** worm (November 2025).
+Detection and mitigation tools for npm supply chain attacks, targeting **Shai-Hulud 2.0** (November 2025) and **CanisterWorm** (March 2026).
 
 ## Background
 
-Shai-Hulud 2.0 is a self-propagating npm worm that:
+### Shai-Hulud 2.0 (November 2025)
+
+A self-propagating npm worm that:
 - Compromised 492+ packages (132M monthly downloads)
 - Affected organizations including Zapier, ENS Domains, PostHog, Postman
 - Steals credentials via TruffleHog and exfiltrates to GitHub
 - Can infect up to 100 npm packages you maintain
 - **Wipes home directory** if it cannot authenticate
 
+### CanisterWorm (March 2026)
+
+A supply chain attack attributed to **TeamPCP** that:
+- Exploited stolen npm tokens to compromise 47+ packages across multiple scopes
+- Uses **postinstall hooks** as the initial infection vector
+- Deploys Python backdoors that contact **ICP blockchain canisters** for C2
+- Establishes persistence via systemd user service ("pgmon")
+- Self-propagates by harvesting npm tokens from infected machines
+- Uses decentralized C2 (canister controller can swap payload URLs at will)
+- Affected scopes: `@EmilGroup`, `@opengov`, `@teale.io`, `@airtm`, `@pypestream`
+
 ## Tools Included
 
 | Script | Purpose |
 |--------|---------|
 | `detect-shai-hulud.sh` | Scan systems for Shai-Hulud 2.0 IOCs |
+| `detect-canisterworm.sh` | Scan systems for CanisterWorm IOCs |
 | `npm-hardening.sh` | Apply security hardening to npm config |
 | `monitor-npm-network.sh` | Monitor network activity during npm operations |
 | `ci-security-check.sh` | CI/CD pipeline security checks |
@@ -33,11 +47,15 @@ cd npm-security-tools
 # Make all scripts executable
 chmod +x *.sh
 
-# Scan system for malware
+# Scan for Shai-Hulud 2.0
 ./detect-shai-hulud.sh
+
+# Scan for CanisterWorm
+./detect-canisterworm.sh
 
 # Scan specific directory
 ./detect-shai-hulud.sh --scan-path /path/to/projects
+./detect-canisterworm.sh --scan-path /path/to/projects
 
 # Apply npm hardening (dry run)
 ./npm-hardening.sh
@@ -59,6 +77,7 @@ chmod +x *.sh
 - npm (for hardening and audit features)
 - Optional: GitHub CLI (`gh`) for repo scanning
 - Optional: `jq` for JSON parsing in CI checks
+- Optional: `lsof` for detailed process network info
 
 ## detect-shai-hulud.sh
 
@@ -87,13 +106,28 @@ Scans for Shai-Hulud 2.0 indicators of compromise:
 
 **Note:** The full scan includes `~/.cache` which can be large. This is intentional - security scanning should be thorough. The `--quick` flag is available for repeated checks but a full scan is recommended at least once.
 
-### Exit Codes
+## detect-canisterworm.sh
 
-| Code | Meaning |
-|------|---------|
-| 0 | Clean - no malware detected |
-| 1 | Warnings found - manual investigation recommended |
-| 2 | Critical IOCs found - immediate action required |
+Scans for CanisterWorm indicators of compromise:
+
+1. **Systemd persistence**: Checks for `pgmon.service` in `~/.config/systemd/user/`
+2. **Python backdoor processes**: Detects suspicious Python processes with ICP connections
+3. **ICP canister C2 references**: Scans files for known malicious canister IDs (e.g., `tdtqy-oyaaa-aaaae-af2dq-cai`)
+4. **Compromised packages**: Detects packages from known compromised scopes
+5. **Malicious postinstall hooks**: Identifies postinstall scripts with backdoor patterns
+6. **npm token theft indicators**: Checks for token exfiltration signs
+7. **Active C2 connections**: Monitors network connections for ICP communication
+
+```bash
+# Full scan
+./detect-canisterworm.sh
+
+# Quick scan - only checks npm/node_modules paths
+./detect-canisterworm.sh --quick
+
+# Scan specific project
+./detect-canisterworm.sh --scan-path /path/to/project
+```
 
 ## npm-hardening.sh
 
@@ -103,6 +137,9 @@ Applies security best practices to npm configuration:
 - `strict-ssl=true` - Enforce SSL certificate validation
 - `audit-level=moderate` - Set minimum audit severity level
 - `package-lock=true` - Ensure lockfile is always generated
+- **Token security audit** - Reviews npm tokens for overly broad permissions
+- **2FA enforcement** - Checks authentication settings
+- **Credential exposure check** - Ensures tokens aren't committed to git
 
 ## monitor-npm-network.sh
 
@@ -123,6 +160,10 @@ Flags suspicious connections to:
 - `raw.githubusercontent.com` (payload delivery)
 - `pastebin.com`, `hastebin.com` (data exfil)
 - `ngrok.io`, `webhook.site` (C2 channels)
+- `ic0.app`, `icp0.io` (CanisterWorm ICP blockchain C2)
+- `pipedream.net`, `hookbin.com`, `burpcollaborator.net` (exfiltration)
+
+Also monitors Python processes alongside Node/npm (CanisterWorm deploys Python backdoors).
 
 ## ci-security-check.sh
 
@@ -137,16 +178,34 @@ security-check:
   allow_failure: false
 ```
 
+```yaml
+# GitHub Actions example
+- name: npm Security Check
+  run: ./ci-security-check.sh .
+```
+
 Checks include:
 - Lockfile presence and integrity
-- Suspicious lifecycle scripts
+- Suspicious lifecycle scripts (preinstall/postinstall)
 - Shai-Hulud specific IOCs
+- CanisterWorm IOCs (compromised scopes, ICP canister refs)
 - npm audit vulnerabilities
 - Typosquatting detection
 - Git-based dependency warnings
 - Package size anomalies
+- Compromised package references in lockfile
+
+### Exit Codes (all scanners)
+
+| Code | Meaning |
+|------|---------|
+| 0 | Clean - no issues detected |
+| 1 | Warnings found - manual investigation recommended |
+| 2 | Critical IOCs found - immediate action required |
 
 ## If Compromised
+
+### Shai-Hulud 2.0
 
 1. **Disconnect from network immediately**
 2. Revoke npm tokens: `npm token list` then `npm token revoke <id>`
@@ -154,6 +213,23 @@ Checks include:
 4. Rotate SSH keys
 5. Check for unauthorized publishes: `npm access ls-packages`
 6. Rotate cloud provider credentials
+
+### CanisterWorm
+
+1. **Disconnect from network immediately**
+2. Stop and remove persistence:
+   ```bash
+   systemctl --user stop pgmon
+   systemctl --user disable pgmon
+   rm ~/.config/systemd/user/pgmon.service
+   pkill -f pgmon
+   ```
+3. Revoke ALL npm tokens: `npm token list && npm token revoke <id>`
+4. Rotate all credentials (npm, GitHub, cloud providers)
+5. Audit published packages for unauthorized versions: `npm access ls-packages`
+6. Report compromised packages to npm: npm@npmjs.com
+
+**Important:** CanisterWorm uses decentralized ICP canisters for C2. The canister controller can push new payloads at any time. Full credential rotation is essential even after cleanup.
 
 ## Contributing
 
@@ -177,6 +253,7 @@ For security concerns, please see our [Security Policy](SECURITY.md). Do not ope
 - [Wiz Research](https://www.wiz.io/blog/shai-hulud-2-0-ongoing-supply-chain-attack)
 - [Unit42](https://unit42.paloaltonetworks.com/npm-supply-chain-attack/)
 - [Elastic Security](https://www.elastic.co/blog/shai-hulud-worm-2-0-updated-response)
+- [The Hacker News - CanisterWorm](https://thehackernews.com/2026/03/trivy-supply-chain-attack-triggers-self.html)
 
 ## License
 

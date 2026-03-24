@@ -37,7 +37,7 @@ cd "$PROJECT_DIR"
 # --------------------------------------------------------------------------
 # 1. Check for lockfile
 # --------------------------------------------------------------------------
-echo -e "${BLUE}[1/8] Checking for lockfile...${NC}"
+echo -e "${BLUE}[1/10] Checking for lockfile...${NC}"
 if [[ -f "package-lock.json" ]]; then
     echo -e "  ${GREEN}✓ package-lock.json found${NC}"
 elif [[ -f "yarn.lock" ]]; then
@@ -52,7 +52,7 @@ fi
 # --------------------------------------------------------------------------
 # 2. Check lockfile for integrity
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[2/8] Verifying lockfile integrity...${NC}"
+echo -e "\n${BLUE}[2/10] Verifying lockfile integrity...${NC}"
 if [[ -f "package-lock.json" ]]; then
     # Check for resolved URLs pointing to non-registry locations
     suspicious_urls=$(grep -E '"resolved":\s*"https?://' package-lock.json | \
@@ -71,10 +71,10 @@ fi
 # --------------------------------------------------------------------------
 # 3. Check for suspicious preinstall/postinstall scripts
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[3/8] Checking for suspicious lifecycle scripts...${NC}"
+echo -e "\n${BLUE}[3/10] Checking for suspicious lifecycle scripts...${NC}"
 
-# Patterns commonly used by malware
-MALICIOUS_PATTERNS='curl\s+.*\|.*sh|wget\s+.*\|.*sh|eval\s*\(|base64\s+-d|/dev/tcp|nc\s+-e|bash\s+-i'
+# Patterns commonly used by malware (Shai-Hulud and CanisterWorm)
+MALICIOUS_PATTERNS='curl\s+.*\|.*sh|wget\s+.*\|.*sh|eval\s*\(|base64\s+-d|/dev/tcp|nc\s+-e|bash\s+-i|python.*-c|systemctl|\.service'
 
 suspicious_scripts=$(find node_modules -name "package.json" -exec \
     grep -l -E '"(preinstall|postinstall|preuninstall|postuninstall)"' {} \; 2>/dev/null | head -20 || true)
@@ -101,7 +101,7 @@ fi
 # --------------------------------------------------------------------------
 # 4. Check for Shai-Hulud specific IOCs
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[4/8] Checking for Shai-Hulud 2.0 indicators...${NC}"
+echo -e "\n${BLUE}[4/10] Checking for Shai-Hulud 2.0 indicators...${NC}"
 
 hulud_files=$(find node_modules -type f \( -name "setup_bun.js" -o -name "bun_environment.js" \) 2>/dev/null || true)
 
@@ -114,9 +114,62 @@ else
 fi
 
 # --------------------------------------------------------------------------
-# 5. Run npm audit
+# 5. Check for CanisterWorm IOCs
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[5/8] Running npm audit...${NC}"
+echo -e "\n${BLUE}[5/10] Checking for CanisterWorm indicators...${NC}"
+
+# Known compromised scopes and packages
+CANISTERWORM_SCOPES=("@EmilGroup" "@opengov")
+CANISTERWORM_PACKAGES=("@teale.io/eslint-config" "@airtm/uuid-base32" "@pypestream/floating-ui-dom")
+MALICIOUS_CANISTERS=("tdtqy-oyaaa-aaaae-af2dq-cai")
+
+canister_issues=0
+
+# Check for compromised package scopes
+for scope in "${CANISTERWORM_SCOPES[@]}"; do
+    if [[ -d "node_modules/$scope" ]]; then
+        echo -e "  ${RED}✗ CRITICAL: Found compromised scope: $scope${NC}"
+        ls "node_modules/$scope" 2>/dev/null | sed 's/^/    /'
+        canister_issues=$((canister_issues + 1))
+    fi
+done
+
+# Check for specific compromised packages
+for pkg in "${CANISTERWORM_PACKAGES[@]}"; do
+    if [[ -d "node_modules/$pkg" ]]; then
+        echo -e "  ${RED}✗ CRITICAL: Found compromised package: $pkg${NC}"
+        canister_issues=$((canister_issues + 1))
+    fi
+done
+
+# Scan for ICP canister references (C2 infrastructure)
+for canister_id in "${MALICIOUS_CANISTERS[@]}"; do
+    canister_refs=$(grep -rl "$canister_id" node_modules/ 2>/dev/null | head -5 || true)
+    if [[ -n "$canister_refs" ]]; then
+        echo -e "  ${RED}✗ CRITICAL: Found ICP canister C2 reference ($canister_id)${NC}"
+        echo "$canister_refs" | sed 's/^/    /'
+        canister_issues=$((canister_issues + 1))
+    fi
+done
+
+# Check for ICP infrastructure URLs in dependencies
+icp_refs=$(grep -rlE "ic0\.app|icp0\.io|raw\.icp0\.io" node_modules/ 2>/dev/null | head -5 || true)
+if [[ -n "$icp_refs" ]]; then
+    echo -e "  ${YELLOW}! Found ICP infrastructure references (review manually):${NC}"
+    echo "$icp_refs" | sed 's/^/    /'
+    WARNINGS=$((WARNINGS + 1))
+fi
+
+if [[ $canister_issues -gt 0 ]]; then
+    CRITICAL=$((CRITICAL + canister_issues))
+elif [[ -z "$icp_refs" ]]; then
+    echo -e "  ${GREEN}✓ No CanisterWorm indicators found${NC}"
+fi
+
+# --------------------------------------------------------------------------
+# 6. Run npm audit
+# --------------------------------------------------------------------------
+echo -e "\n${BLUE}[6/10] Running npm audit...${NC}"
 
 if command -v npm &>/dev/null; then
     audit_output=$(npm audit --json 2>/dev/null || true)
@@ -144,9 +197,9 @@ else
 fi
 
 # --------------------------------------------------------------------------
-# 6. Check for typosquatting indicators
+# 7. Check for typosquatting indicators
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[6/8] Checking for potential typosquatting...${NC}"
+echo -e "\n${BLUE}[7/10] Checking for potential typosquatting...${NC}"
 
 # Common legitimate packages and their typosquat variants
 declare -A TYPOSQUATS=(
@@ -177,9 +230,9 @@ else
 fi
 
 # --------------------------------------------------------------------------
-# 7. Check package.json for suspicious dependencies
+# 8. Check package.json for suspicious dependencies
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[7/8] Checking package.json...${NC}"
+echo -e "\n${BLUE}[8/10] Checking package.json...${NC}"
 
 if [[ -f "package.json" ]]; then
     # Check for git dependencies (could be compromised)
@@ -206,9 +259,9 @@ else
 fi
 
 # --------------------------------------------------------------------------
-# 8. Check node_modules size anomalies
+# 9. Check node_modules size anomalies
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[8/8] Checking for size anomalies...${NC}"
+echo -e "\n${BLUE}[9/10] Checking for size anomalies...${NC}"
 
 if [[ -d "node_modules" ]]; then
     # Find unusually large packages (>50MB) that might contain embedded malware
@@ -224,6 +277,35 @@ if [[ -d "node_modules" ]]; then
     fi
 else
     echo -e "  ${YELLOW}! node_modules not found (run npm ci first)${NC}"
+fi
+
+# --------------------------------------------------------------------------
+# 10. Check for compromised package scopes in lockfile
+# --------------------------------------------------------------------------
+echo -e "\n${BLUE}[10/10] Checking lockfile for compromised package references...${NC}"
+
+compromised_lockfile=0
+if [[ -f "package-lock.json" ]]; then
+    for scope in "${CANISTERWORM_SCOPES[@]}"; do
+        scope_matches=$(grep -c "\"$scope/" package-lock.json 2>/dev/null || echo "0")
+        scope_matches=$(echo "$scope_matches" | tr -d '[:space:]')
+        if [[ "$scope_matches" -gt 0 ]]; then
+            echo -e "  ${RED}✗ CRITICAL: Lockfile references compromised scope $scope ($scope_matches occurrences)${NC}"
+            compromised_lockfile=$((compromised_lockfile + 1))
+        fi
+    done
+    for pkg in "${CANISTERWORM_PACKAGES[@]}"; do
+        if grep -q "\"$pkg\"" package-lock.json 2>/dev/null; then
+            echo -e "  ${RED}✗ CRITICAL: Lockfile references compromised package $pkg${NC}"
+            compromised_lockfile=$((compromised_lockfile + 1))
+        fi
+    done
+fi
+
+if [[ $compromised_lockfile -gt 0 ]]; then
+    CRITICAL=$((CRITICAL + compromised_lockfile))
+else
+    echo -e "  ${GREEN}✓ No compromised package references in lockfile${NC}"
 fi
 
 # --------------------------------------------------------------------------

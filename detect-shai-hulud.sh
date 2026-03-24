@@ -306,5 +306,8 @@ elif [[ $FOUND -gt 0 ]]; then
     exit 1
 else
     echo -e "${GREEN}✅ All clean - no worm artifacts detected${NC}"
+    echo ""
+    echo "TIP: Also run ./detect-canisterworm.sh to check for the"
+    echo "     CanisterWorm supply chain attack (March 2026)."
     exit 0
 fi

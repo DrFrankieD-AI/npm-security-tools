@@ -42,6 +42,16 @@ SUSPICIOUS_PATTERNS=(
     "ngrok.io"
     "localtunnel"
     "serveo.net"
+    # CanisterWorm C2 infrastructure (ICP blockchain canisters)
+    "ic0.app"                    # Internet Computer mainnet
+    "icp0.io"                    # ICP alternate domain
+    "raw.icp0.io"               # Raw ICP canister access
+    "internetcomputer.org"      # ICP project domain
+    "boundary.dfinity.network"  # DFINITY boundary nodes
+    # General exfiltration patterns
+    "pipedream.net"
+    "hookbin.com"
+    "burpcollaborator.net"
 )
 
 LOG_FILE="/tmp/npm-network-monitor-$$.log"
@@ -124,7 +134,7 @@ monitor_connections() {
                 echo "$(date '+%Y-%m-%d %H:%M:%S') UNKNOWN $domain $remote_ip:$remote_port $pid" >> "$LOG_FILE"
             fi
 
-        done < <(ss -tunap 2>/dev/null | grep -E "node|npm" | grep ESTAB || true)
+        done < <(ss -tunap 2>/dev/null | grep -E "node|npm|python" | grep ESTAB || true)
 
         sleep 1
     done
@@ -154,7 +164,7 @@ run_monitored_command() {
                         echo -e "\n${RED}⚠️  SUSPICIOUS CONNECTION: $domain ($remote_ip:$remote_port)${NC}"
                     fi
                 fi
-            done < <(ss -tunap 2>/dev/null | grep -E "node|npm" | grep ESTAB || true)
+            done < <(ss -tunap 2>/dev/null | grep -E "node|npm|python" | grep ESTAB || true)
             sleep 0.5
         done
     ) &
