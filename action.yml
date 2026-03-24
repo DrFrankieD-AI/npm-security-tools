@@ -1,0 +1,94 @@
+name: 'npm Security Check'
+description: 'Detect npm supply chain attacks (Shai-Hulud, CanisterWorm, GlassWorm) and run CI/CD security checks'
+author: 'DrFrankieD-AI'
+
+branding:
+  icon: 'shield'
+  color: 'red'
+
+inputs:
+  scan-path:
+    description: 'Path to the project to scan'
+    required: false
+    default: '.'
+  mode:
+    description: 'Scan mode: ci-check (default), scan-all, detect-shai-hulud, detect-canisterworm, detect-glassworm'
+    required: false
+    default: 'ci-check'
+  format:
+    description: 'Output format: text (default) or json'
+    required: false
+    default: 'text'
+  quick:
+    description: 'Run quick scan (skip deep scanning)'
+    required: false
+    default: 'false'
+
+outputs:
+  status:
+    description: 'Scan result: clean, warning, or critical'
+    value: ${{ steps.scan.outputs.status }}
+  json-results:
+    description: 'JSON results (only when format is json)'
+    value: ${{ steps.scan.outputs.json_results }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Run npm security scan
+      id: scan
+      shell: bash
+      run: |
+        SCRIPT_DIR="${{ github.action_path }}"
+        FORMAT_FLAG=""
+        QUICK_FLAG=""
+        EXIT_CODE=0
+
+        if [[ "${{ inputs.format }}" == "json" ]]; then
+          FORMAT_FLAG="--format json"
+        fi
+
+        if [[ "${{ inputs.quick }}" == "true" ]]; then
+          QUICK_FLAG="--quick"
+        fi
+
+        case "${{ inputs.mode }}" in
+          ci-check)
+            bash "$SCRIPT_DIR/ci-security-check.sh" $FORMAT_FLAG "${{ inputs.scan-path }}" || EXIT_CODE=$?
+            ;;
+          scan-all)
+            # Run all detection scanners
+            WORST=0
+            for scanner in detect-shai-hulud.sh detect-canisterworm.sh detect-glassworm.sh; do
+              bash "$SCRIPT_DIR/$scanner" $QUICK_FLAG $FORMAT_FLAG --scan-path "${{ inputs.scan-path }}" || CODE=$?
+              CODE=${CODE:-0}
+              if [[ $CODE -gt $WORST ]]; then WORST=$CODE; fi
+              echo ""
+            done
+            EXIT_CODE=$WORST
+            ;;
+          detect-shai-hulud)
+            bash "$SCRIPT_DIR/detect-shai-hulud.sh" $QUICK_FLAG $FORMAT_FLAG --scan-path "${{ inputs.scan-path }}" || EXIT_CODE=$?
+            ;;
+          detect-canisterworm)
+            bash "$SCRIPT_DIR/detect-canisterworm.sh" $QUICK_FLAG $FORMAT_FLAG --scan-path "${{ inputs.scan-path }}" || EXIT_CODE=$?
+            ;;
+          detect-glassworm)
+            bash "$SCRIPT_DIR/detect-glassworm.sh" $QUICK_FLAG $FORMAT_FLAG --scan-path "${{ inputs.scan-path }}" || EXIT_CODE=$?
+            ;;
+          *)
+            echo "Unknown mode: ${{ inputs.mode }}"
+            EXIT_CODE=1
+            ;;
+        esac
+
+        # Set outputs
+        if [[ $EXIT_CODE -eq 0 ]]; then
+          echo "status=clean" >> $GITHUB_OUTPUT
+        elif [[ $EXIT_CODE -eq 1 ]]; then
+          echo "status=warning" >> $GITHUB_OUTPUT
+        else
+          echo "status=critical" >> $GITHUB_OUTPUT
+        fi
+
+        exit $EXIT_CODE

@@ -42,6 +42,14 @@ const COMMANDS = {
     description: 'Run CI/CD security checks',
     script: 'ci-security-check.sh',
   },
+  'freshness': {
+    description: 'Check package publish age',
+    script: 'check-package-freshness.sh',
+  },
+  'provenance': {
+    description: 'Verify package provenance/signatures',
+    script: 'check-provenance.sh',
+  },
 };
 
 function printUsage() {
@@ -57,6 +65,8 @@ function printUsage() {
   console.log('  npx npm-security-tools harden --apply');
   console.log('  npx npm-security-tools ci-check /path/to/project');
   console.log('  npx npm-security-tools scan --format json');
+  console.log('  npx npm-security-tools freshness --min-age 24');
+  console.log('  npx npm-security-tools provenance');
   console.log('\nOptions are passed through to the underlying script.');
   console.log('Use <command> --help for command-specific options.');
 }

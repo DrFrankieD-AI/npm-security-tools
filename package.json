@@ -1,6 +1,6 @@
 {
   "name": "npm-security-tools",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Detect npm supply chain attacks (Shai-Hulud, CanisterWorm, GlassWorm) with zero Node.js dependencies",
   "bin": {
     "npm-security-tools": "./bin/cli.js",
@@ -9,10 +9,12 @@
     "detect-glassworm": "./bin/detect-glassworm.js",
     "npm-hardening": "./bin/npm-hardening.js",
     "npm-network-monitor": "./bin/monitor-npm-network.js",
-    "ci-security-check": "./bin/ci-security-check.js"
+    "ci-security-check": "./bin/ci-security-check.js",
+    "check-package-freshness": "./bin/check-package-freshness.js",
+    "check-provenance": "./bin/check-provenance.js"
   },
   "scripts": {
-    "test": "bash -n detect-shai-hulud.sh && bash -n detect-canisterworm.sh && bash -n detect-glassworm.sh && bash -n npm-hardening.sh && bash -n monitor-npm-network.sh && bash -n ci-security-check.sh && echo 'All scripts pass syntax check'"
+    "test": "bash -n detect-shai-hulud.sh && bash -n detect-canisterworm.sh && bash -n detect-glassworm.sh && bash -n npm-hardening.sh && bash -n monitor-npm-network.sh && bash -n ci-security-check.sh && bash -n check-package-freshness.sh && bash -n check-provenance.sh && echo 'All scripts pass syntax check'"
   },
   "keywords": [
     "security",
@@ -27,17 +29,19 @@
     "audit",
     "cli",
     "scanner",
-    "ioc"
+    "ioc",
+    "provenance",
+    "freshness"
   ],
-  "author": "DrFrankieD2023",
+  "author": "DrFrankieD-AI",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://gitlab.com/DrFrankieD2023/npm-security-tools.git"
+    "url": "https://github.com/DrFrankieD-AI/npm-security-tools.git"
   },
-  "homepage": "https://gitlab.com/DrFrankieD2023/npm-security-tools",
+  "homepage": "https://github.com/DrFrankieD-AI/npm-security-tools",
   "bugs": {
-    "url": "https://gitlab.com/DrFrankieD2023/npm-security-tools/-/issues"
+    "url": "https://github.com/DrFrankieD-AI/npm-security-tools/issues"
   },
   "engines": {
     "node": ">=16"
@@ -55,6 +59,8 @@
     "npm-hardening.sh",
     "monitor-npm-network.sh",
     "ci-security-check.sh",
+    "check-package-freshness.sh",
+    "check-provenance.sh",
     "README.md",
     "LICENSE"
   ]
