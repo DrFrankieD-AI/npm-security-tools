@@ -1,145 +1,177 @@
 # Project Handoff Document
 
-**Last Updated:** 2025-12-11
-**Status:** Stable, production-ready
+**Last Updated:** 2026-03-24
+**Status:** Active development, PR #1 pending merge
 
 ## Project Overview
 
-Security detection and hardening tools for the Shai-Hulud 2.0 npm supply chain worm (November 2025). Repository is public and ready for use across lab machines.
+Zero-dependency detection and mitigation tools for npm supply chain attacks. Targets three threats: **Shai-Hulud 2.0** (November 2025), **CanisterWorm** (March 2026), and **GlassWorm** (March 2026). Pure bash + standard Unix utilities.
 
-## Repository
+Distributed via: npx, Homebrew, curl|bash installer, git clone, and GitHub Actions.
 
-- **GitLab:** https://gitlab.com/DrFrankieD2023/npm-security-tools
-- **SSH:** `git@personal.gitlab.com:DrFrankieD2023/npm-security-tools.git`
-- **Note:** Uses `personal.gitlab.com` SSH alias (see `~/.ssh/config`) for multi-account setup
+## Repositories
 
-## Tools Included
+- **GitHub (primary):** https://github.com/DrFrankieD-AI/npm-security-tools
+- **GitLab (mirror):** https://gitlab.com/DrFrankieD2023/npm-security-tools
+- **Homebrew tap:** https://github.com/DrFrankieD-AI/homebrew-npm-security-tools
+- **Git identity:** `DrFrankieD2023` / `DrFrankieD2023@users.noreply.gitlab.com` (repo-local config)
+- **Remotes:** `origin` = GitHub, `gitlab` = GitLab
+- **GitLab SSH:** Uses `gitlab.com` (was `personal.gitlab.com` alias, check `~/.ssh/config`)
 
-| Script | Purpose | Status |
-|--------|---------|--------|
-| `detect-shai-hulud.sh` | Scan for Shai-Hulud 2.0 IOCs | ✅ Working |
-| `npm-hardening.sh` | Apply npm security settings | ✅ Working |
-| `monitor-npm-network.sh` | Monitor network during npm ops | ✅ Working |
-| `ci-security-check.sh` | CI/CD pipeline security checks | ✅ Working |
+## Current State
+
+### Branch: `feature/actions-freshness-provenance-homebrew`
+- **PR #1:** https://github.com/DrFrankieD-AI/npm-security-tools/pull/1 (open, needs merge)
+- Contains: GitHub Action, check-package-freshness.sh, check-provenance.sh, install.sh, Homebrew formula, updated package.json (v1.2.0), updated README
+
+### What's on `main` (merged):
+- CanisterWorm detection (Phase 1)
+- GlassWorm detection + JSON output + npm package wrapper (Phase 2, merged from `feature/glassworm-json-npm-package`)
+
+### Pending after PR merge:
+- [ ] **Merge PR #1** on GitHub
+- [ ] **npm publish** - package.json v1.2.0 is ready but not published to npmjs.com
+- [ ] **Push to GitLab mirror** - `git push gitlab main` after merge
+- [ ] **Terminal demo GIF** - high-impact for README (use VHS or asciinema)
+- [ ] **Marketing/launch**: Show HN post, tl;dr sec submission, awesome-nodejs PR, Dev.to blog post, Reddit posts (r/node, r/netsec, r/javascript)
+- [ ] **GitLab CI mirror** - optional automatic sync from GitHub to GitLab
+
+## Tools (8 scripts)
+
+| Script | npx Command | Purpose | Status |
+|--------|-------------|---------|--------|
+| `detect-shai-hulud.sh` | `detect-shai-hulud` | Scan for Shai-Hulud 2.0 IOCs | Working |
+| `detect-canisterworm.sh` | `detect-canisterworm` | Scan for CanisterWorm IOCs | Working |
+| `detect-glassworm.sh` | `detect-glassworm` | Scan for GlassWorm IOCs | Working |
+| `npm-hardening.sh` | `harden` | Apply npm security settings (8 steps) | Working |
+| `monitor-npm-network.sh` | `monitor` | Monitor network during npm ops | Working |
+| `ci-security-check.sh` | `ci-check` | CI/CD pipeline security checks (10 steps) | Working |
+| `check-package-freshness.sh` | `freshness` | Flag recently published packages | Working (in PR) |
+| `check-provenance.sh` | `provenance` | Verify package provenance/signatures | Working (in PR) |
+
+## Architecture
+
+### Shared Output Library (`lib/output.sh`)
+All detection scripts source this library for consistent text/JSON dual output.
+
+Key functions: `parse_format_flag`, `finding`, `step_msg`, `step_ok`, `output_results`
+
+**Important pattern:** Variable scope fix - must use `eval "$(parse_format_flag "$@")"` (not `REMAINING=$(parse_format_flag "$@")`) because subshells don't propagate variable assignments.
+
+### npm Package (`bin/`)
+Thin Node.js wrappers following the ShellCheck model. `bin/cli.js` is the main entry point routing subcommands to bash scripts via `execFileSync` (no shell injection).
+
+### GitHub Action (`action.yml`)
+Composite action with inputs: `scan-path`, `mode`, `format`, `quick`. Output: `status`.
+
+## File Structure
+
+```
+npm-security-tools/
+├── bin/
+│   ├── cli.js                    # Main CLI entry (subcommand router)
+│   ├── detect-shai-hulud.js      # Thin wrapper
+│   ├── detect-canisterworm.js    # Thin wrapper
+│   ├── detect-glassworm.js       # Thin wrapper
+│   ├── npm-hardening.js          # Thin wrapper
+│   ├── monitor-npm-network.js    # Thin wrapper
+│   ├── ci-security-check.js      # Thin wrapper
+│   ├── check-package-freshness.js # Thin wrapper
+│   └── check-provenance.js       # Thin wrapper
+├── lib/
+│   └── output.sh                 # Shared output library (text/JSON)
+├── detect-shai-hulud.sh          # Shai-Hulud 2.0 scanner (7 steps)
+├── detect-canisterworm.sh        # CanisterWorm scanner (7 steps)
+├── detect-glassworm.sh           # GlassWorm scanner (7 steps)
+├── npm-hardening.sh              # npm config hardening (8 steps)
+├── monitor-npm-network.sh        # Network monitoring
+├── ci-security-check.sh          # CI/CD checks (10 steps)
+├── check-package-freshness.sh    # Package age checking
+├── check-provenance.sh           # Provenance verification
+├── action.yml                    # GitHub Actions composite action
+├── install.sh                    # curl|bash installer
+├── package.json                  # npm package (v1.2.0)
+├── .npmignore                    # npm publish exclusions
+├── README.md                     # Public documentation
+├── LICENSE                       # MIT License
+├── CONTRIBUTING.md               # Contribution guidelines
+├── CODE_OF_CONDUCT.md            # Community guidelines
+├── SECURITY.md                   # Security policy
+├── .gitignore                    # Git ignores
+├── .trackerignore                # GNOME Tracker ignore
+└── HANDOFF.md                    # This file
+```
+
+## Threats Detected
+
+### Shai-Hulud 2.0 (November 2025)
+- 492+ compromised packages (132M monthly downloads)
+- Injects via preinstall scripts (setup_bun.js, bun_environment.js)
+- Steals credentials via TruffleHog, exfils to GitHub
+- Can infect up to 100 npm packages you maintain
+- **Wipes home directory** if blocked
+
+### CanisterWorm (March 2026)
+- TeamPCP group, 47+ compromised packages via stolen npm tokens
+- Postinstall hooks as infection vector
+- Python backdoors with **ICP blockchain canister** C2 (tdtqy-oyaaa-aaaae-af2dq-cai)
+- systemd user service persistence ("pgmon")
+- Affected scopes: @EmilGroup, @opengov, @teale.io, @airtm, @pypestream
+
+### GlassWorm (March 2026)
+- 433+ components across npm, VS Code, Open VSX, GitHub
+- **Invisible Unicode** (PUA characters) to encode payloads
+- **Solana blockchain** dead-drop C2 (untakeable infrastructure)
+- **Google Calendar** fallback C2 channel
+- Multi-stage RAT stealing crypto wallets, SSH keys, CI/CD tokens
+- AI-generated cover commits to evade code review
 
 ## Usage
 
 ```bash
-# Clone (on new machines)
-git clone https://gitlab.com/DrFrankieD2023/npm-security-tools.git
-cd npm-security-tools
-chmod +x *.sh
+# npx (recommended)
+npx npm-security-tools scan
+npx npm-security-tools scan --format json
+npx npm-security-tools detect-glassworm --quick
 
-# Full scan (thorough, 6-15 minutes depending on cache size)
-./detect-shai-hulud.sh
+# Direct
+./detect-shai-hulud.sh --quick --format json
+./check-package-freshness.sh --min-age 24
+./check-provenance.sh --format json
 
-# Quick scan (skips ~/.cache, faster)
-./detect-shai-hulud.sh --quick
-
-# Scan specific directory
-./detect-shai-hulud.sh --scan-path /path/to/projects
-
-# Apply npm hardening
-./npm-hardening.sh --apply
+# GitHub Action
+# uses: DrFrankieD-AI/npm-security-tools@main
 ```
 
 ## Exit Codes
 
-- `0` - Clean, no malware detected
+- `0` - Clean, no issues detected
 - `1` - Warnings found, manual investigation recommended
 - `2` - Critical IOCs found, immediate action required
 
 ## Known Issues & Solutions
 
 ### GNOME Tracker False Positives
-
-**Issue:** On GNOME desktops, the Tracker3 search indexer may cache references to the detection script, causing false positives in `~/.cache/tracker3/`.
-
-**Solution:**
-1. The repo includes `.trackerignore` which prevents indexing
-2. If false positives occur, reset the tracker index:
-   ```bash
-   tracker3 reset --filesystem
-   ```
+`.trackerignore` prevents indexing. If false positives occur: `tracker3 reset --filesystem`
 
 ### GitHub CLI Not Installed
-
-Check 5/7 (GitHub compromised repos) requires the `gh` CLI:
-```bash
-sudo apt install gh
-gh auth login
-```
+Some checks require `gh` CLI: `sudo apt install gh && gh auth login`
 
 ### npm ignore-scripts
-
-The scanner checks if `ignore-scripts` is enabled. To enable:
-```bash
-npm config set ignore-scripts true
-```
-
-Or run `./npm-hardening.sh --apply`
-
-## What Shai-Hulud 2.0 Does
-
-- Compromised 492+ packages (132M monthly downloads)
-- Injects via `preinstall` scripts (`setup_bun.js`, `bun_environment.js`)
-- Steals credentials using TruffleHog
-- Exfiltrates to GitHub (creates repos with "Second Coming" description)
-- Can infect up to 100 npm packages you maintain
-- **Wipes home directory** if blocked from authenticating
-
-## Detection Checks
-
-1. Malicious files by name (`setup_bun.js`, `bun_environment.js`)
-2. Malware installation directory (`~/.dev-env/`)
-3. Suspicious strings in caches (shai-hulud, Second Coming, trufflehog)
-4. Compromised preinstall scripts in `node_modules`
-5. GitHub repos with malware markers (requires `gh` CLI)
-6. Credential exfiltration artifacts (`contents.json`, etc.)
-7. npm configuration status
-
-## If Compromised
-
-1. **Disconnect from network immediately**
-2. Revoke npm tokens: `npm token list && npm token revoke <id>`
-3. Revoke GitHub PATs: https://github.com/settings/tokens
-4. Rotate SSH keys
-5. Check unauthorized publishes: `npm access ls-packages`
-6. Rotate cloud provider credentials
-
-## References
-
-- [Datadog Security Labs](https://securitylabs.datadoghq.com/articles/shai-hulud-2.0-npm-worm/)
-- [Wiz Research](https://www.wiz.io/blog/shai-hulud-2-0-ongoing-supply-chain-attack)
-
-## File Structure
-
-```
-npm-security-tools/
-├── detect-shai-hulud.sh    # Main detection script
-├── npm-hardening.sh        # npm config hardening
-├── monitor-npm-network.sh  # Network monitoring
-├── ci-security-check.sh    # CI/CD integration
-├── README.md               # Public documentation
-├── LICENSE                 # MIT License
-├── CONTRIBUTING.md         # Contribution guidelines
-├── CODE_OF_CONDUCT.md      # Community guidelines
-├── SECURITY.md             # Security policy
-├── .gitignore              # Git ignores
-├── .trackerignore          # GNOME Tracker ignore
-└── HANDOFF.md              # This file
-```
+Enable: `npm config set ignore-scripts true` or `./npm-hardening.sh --apply`
 
 ## Development Notes
 
 - Scripts use `set -euo pipefail` for safety
 - grep exit codes handled with subshells to prevent script termination
-- Large cache scans (2.6GB+ npm cache) take several minutes - this is expected
+- All scripts pass `bash -n` syntax checks
+- All JS files pass `node -c` syntax checks
 - Color output uses ANSI codes, works in most terminals
+- GitHub has 12 topics set for discoverability
 
-## Future Improvements
+## Development History
 
-- [ ] Add yarn/pnpm specific checks
-- [ ] Parallel scanning for faster full scans
-- [ ] JSON output mode for CI integration
-- [ ] Detection for new malware variants as they emerge
+1. **Initial release** - Shai-Hulud detection, hardening, monitoring, CI checks
+2. **Phase 1** (370231a) - CanisterWorm detection, expanded hardening (5->8 steps), expanded CI (8->10 steps), ICP domain monitoring
+3. **Phase 2** (34c08c0, merged) - GlassWorm detection, shared output lib, JSON output mode, npm package wrapper with CLI
+4. **Phase 3** (c5aa597, PR #1) - GitHub Action, package freshness, provenance checks, Homebrew tap, install script, GitHub migration

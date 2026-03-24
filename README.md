@@ -14,11 +14,18 @@ Zero-dependency detection and mitigation tools for npm supply chain attacks. Tar
 # npx (zero-install, recommended)
 npx npm-security-tools scan
 
-# Global install
+# Global install via npm
 npm install -g npm-security-tools
 
-# Or clone directly
-git clone https://gitlab.com/DrFrankieD2023/npm-security-tools.git
+# Homebrew (macOS/Linux)
+brew tap DrFrankieD-AI/npm-security-tools
+brew install npm-security-tools
+
+# Direct install
+curl -fsSL https://raw.githubusercontent.com/DrFrankieD-AI/npm-security-tools/main/install.sh | bash
+
+# Or clone
+git clone https://github.com/DrFrankieD-AI/npm-security-tools.git
 cd npm-security-tools && chmod +x *.sh
 ```
 
@@ -33,19 +40,76 @@ npx npm-security-tools detect-shai-hulud
 npx npm-security-tools detect-canisterworm
 npx npm-security-tools detect-glassworm
 
-# JSON output (for CI/CD pipelines)
+# JSON output for CI/CD pipelines
 npx npm-security-tools scan --format json
+
+# Check if dependencies were recently published (supply chain risk)
+npx npm-security-tools freshness
+
+# Verify package provenance/signatures
+npx npm-security-tools provenance
 
 # Harden npm config
 npx npm-security-tools harden --apply
 
 # CI/CD security gate
 npx npm-security-tools ci-check /path/to/project
-
-# Or use the bash scripts directly
-./detect-glassworm.sh --quick --format json
-./ci-security-check.sh .
 ```
+
+## GitHub Actions
+
+Add to any workflow with one line:
+
+```yaml
+- uses: DrFrankieD-AI/npm-security-tools@main
+```
+
+Full example:
+
+```yaml
+name: Security Check
+on: [push, pull_request]
+
+jobs:
+  npm-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+
+      # Run CI security checks (default)
+      - uses: DrFrankieD-AI/npm-security-tools@main
+
+      # Or run all detection scanners
+      - uses: DrFrankieD-AI/npm-security-tools@main
+        with:
+          mode: scan-all
+          quick: true
+
+      # Or a specific scanner with JSON output
+      - uses: DrFrankieD-AI/npm-security-tools@main
+        with:
+          mode: detect-glassworm
+          format: json
+```
+
+### Action Inputs
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `scan-path` | `.` | Path to the project to scan |
+| `mode` | `ci-check` | `ci-check`, `scan-all`, `detect-shai-hulud`, `detect-canisterworm`, `detect-glassworm` |
+| `format` | `text` | `text` or `json` |
+| `quick` | `false` | Skip deep scanning for faster results |
+
+### Action Outputs
+
+| Output | Description |
+|--------|-------------|
+| `status` | `clean`, `warning`, or `critical` |
 
 ## Why This Tool?
 
@@ -77,14 +141,13 @@ A supply chain attack by **TeamPCP** that:
 A cross-ecosystem worm targeting npm, VS Code, Open VSX, and GitHub:
 - Compromised 433+ components across multiple ecosystems
 - Uses **invisible Unicode** (Private Use Area characters) to encode payloads
-- Payloads are invisible in all editors and code review tools
+- Payloads invisible in all editors and code review tools
 - **Solana blockchain** as dead-drop C2 (untakeable infrastructure)
 - **Google Calendar** as fallback C2 channel
 - Deploys multi-stage RAT stealing crypto wallets, SSH keys, CI/CD tokens
 - AI-generated cover commits to evade code review
-- Affected packages: `@aifabrix/miso-client`, `@iflow-mcp/watercrawl-watercrawl-mcp`
 
-## Tools Included
+## Tools
 
 | Script | npx Command | Purpose |
 |--------|-------------|---------|
@@ -94,19 +157,47 @@ A cross-ecosystem worm targeting npm, VS Code, Open VSX, and GitHub:
 | `npm-hardening.sh` | `npx npm-security-tools harden` | Apply npm security hardening |
 | `monitor-npm-network.sh` | `npx npm-security-tools monitor` | Monitor network during npm ops |
 | `ci-security-check.sh` | `npx npm-security-tools ci-check` | CI/CD pipeline security checks |
+| `check-package-freshness.sh` | `npx npm-security-tools freshness` | Flag recently published packages |
+| `check-provenance.sh` | `npx npm-security-tools provenance` | Verify package signatures/provenance |
+
+## Package Freshness Checking
+
+Flags dependencies published within a configurable time window. Recently published versions are higher risk since malicious packages are often caught within 24-72 hours. Equivalent to pnpm's `minimumReleaseAge`.
+
+```bash
+# Default: flag packages published < 72 hours ago
+npx npm-security-tools freshness
+
+# Custom threshold: 24 hours
+./check-package-freshness.sh --min-age 24
+
+# JSON output
+./check-package-freshness.sh --format json /path/to/project
+```
+
+## Provenance Verification
+
+Wraps `npm audit signatures` with human-readable output and reports what percentage of your dependencies have provenance attestations (SLSA Build Level 2 via Sigstore).
+
+```bash
+npx npm-security-tools provenance
+
+# JSON output
+./check-provenance.sh --format json /path/to/project
+```
 
 ## JSON Output
 
 All detection scripts support `--format json` for programmatic consumption:
 
 ```bash
-./detect-glassworm.sh --format json
+npx npm-security-tools scan --format json
 ```
 
 ```json
 {
   "scanner": "detect-glassworm",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "timestamp": "2026-03-24T15:00:00Z",
   "scan_path": "/home/user",
   "status": "clean",
@@ -121,112 +212,19 @@ All detection scripts support `--format json` for programmatic consumption:
 
 Status values: `clean`, `warning`, `critical`
 
-## detect-shai-hulud.sh
-
-Scans for Shai-Hulud 2.0 indicators:
-
-1. **Malicious files**: `setup_bun.js`, `bun_environment.js`
-2. **Known malware hashes**: SHA256 verification against 7 known variants
-3. **Malware directories**: `~/.dev-env/`
-4. **Suspicious cache entries**: Shai-Hulud, TruffleHog patterns
-5. **Compromised preinstall scripts**: In `node_modules/*/package.json`
-6. **GitHub compromise markers**: Repos with "Second Coming" description
-7. **Credential exfiltration artifacts**: `contents.json`, `environment.json`, `cloud.json`
-
-## detect-canisterworm.sh
-
-Scans for CanisterWorm indicators:
-
-1. **Systemd persistence**: `pgmon.service` in `~/.config/systemd/user/`
-2. **Python backdoor processes**: With ICP canister connections
-3. **ICP canister C2 references**: Known canister ID `tdtqy-oyaaa-aaaae-af2dq-cai`
-4. **Compromised packages**: From known compromised scopes
-5. **Malicious postinstall hooks**: Backdoor patterns in scripts
-6. **npm token theft indicators**: Token exfiltration signs
-7. **Active C2 connections**: ICP infrastructure communication
-
-## detect-glassworm.sh
-
-Scans for GlassWorm indicators:
-
-1. **Invisible Unicode payloads**: Private Use Area characters (U+FE00-U+FE0F, U+E0100-U+E01EF) in JS/TS files
-2. **Known compromised packages**: `@aifabrix/miso-client`, `@iflow-mcp/watercrawl-watercrawl-mcp`
-3. **Malicious VS Code extensions**: 72+ known malicious extension IDs
-4. **GlassWorm markers**: Marker variable `lzcdrtfxyqiplpd`, persistence file `~/init.json`
-5. **Solana blockchain C2**: Solana RPC calls in non-crypto packages
-6. **Google Calendar fallback C2**: Calendar API references used as dead drop
-7. **eval+Buffer decode patterns**: `eval(Buffer.from(...).toString('utf-8'))`
-
-## npm-hardening.sh
-
-Applies security hardening (8 checks):
-
-- `ignore-scripts=true` - Disable automatic lifecycle script execution
-- `strict-ssl=true` - Enforce SSL certificate validation
-- `audit-level=moderate` - Set minimum audit severity level
-- `package-lock=true` - Ensure lockfile generation
-- **Token security audit** - Review npm tokens for overly broad permissions
-- **2FA enforcement** - Check authentication settings
-- **Credential exposure check** - Ensure tokens aren't committed to git
-
-## monitor-npm-network.sh
-
-Real-time network monitoring during npm operations:
-
-```bash
-./monitor-npm-network.sh npm install     # Monitor a command
-./monitor-npm-network.sh --watch         # Continuous monitoring (60s)
-./monitor-npm-network.sh --watch 300     # Monitor for 5 minutes
-```
-
-Flags suspicious connections to:
-- `ic0.app`, `icp0.io` (CanisterWorm ICP blockchain C2)
-- `raw.githubusercontent.com` (payload delivery)
-- `pastebin.com`, `webhook.site` (exfiltration/C2)
-- `ngrok.io`, `pipedream.net`, `burpcollaborator.net`
-
-Monitors Node, npm, **and Python** processes (CanisterWorm uses Python backdoors).
-
-## ci-security-check.sh
-
-10-step CI/CD security gate:
-
-```yaml
-# GitLab CI
-security-check:
-  stage: test
-  script:
-    - npx npm-security-tools ci-check .
-  allow_failure: false
-```
-
-```yaml
-# GitHub Actions
-- name: npm Security Check
-  run: npx npm-security-tools ci-check .
-```
-
-Checks: lockfile integrity, lifecycle scripts, Shai-Hulud IOCs, CanisterWorm IOCs, GlassWorm IOCs (invisible Unicode + compromised packages), npm audit, typosquatting, suspicious dependencies, size anomalies.
-
 ## Scan Modes
 
 All detection scripts support:
 
 ```bash
-# Full scan (thorough, may take 10-15 minutes)
-./detect-shai-hulud.sh
-
-# Quick scan (faster, skips deep scanning)
-./detect-shai-hulud.sh --quick
-
-# Scan specific directory
-./detect-shai-hulud.sh --scan-path /path/to/project
-
-# JSON output
-./detect-shai-hulud.sh --format json
+./detect-shai-hulud.sh                           # Full scan
+./detect-shai-hulud.sh --quick                   # Fast scan
+./detect-shai-hulud.sh --scan-path /path         # Scan specific dir
+./detect-shai-hulud.sh --format json             # JSON output
+./detect-shai-hulud.sh --quick --format json     # Combine options
 ```
 
-### Exit Codes (all scanners)
+### Exit Codes
 
 | Code | Meaning |
 |------|---------|
@@ -256,17 +254,14 @@ All detection scripts support:
    pkill -f pgmon
    ```
 3. Revoke ALL npm tokens
-4. Rotate all credentials (npm, GitHub, cloud providers)
+4. Rotate all credentials
 5. Audit published packages: `npm access ls-packages`
 6. Report to npm: npm@npmjs.com
 
 ### GlassWorm
 
 1. **Disconnect from network immediately**
-2. Uninstall malicious VS Code extensions:
-   ```bash
-   code --uninstall-extension <extension-id>
-   ```
+2. Uninstall malicious VS Code extensions: `code --uninstall-extension <id>`
 3. Remove persistence: `rm -f ~/init.json`
 4. Check Chrome extensions (GlassWorm installs a keylogging extension)
 5. Revoke ALL tokens and credentials
@@ -277,7 +272,7 @@ All detection scripts support:
 
 - Bash 4.0+
 - Standard Unix utilities (find, grep, ss)
-- npm (for hardening and audit features)
+- npm (for hardening, audit, freshness, and provenance features)
 - Optional: GitHub CLI (`gh`) for repo scanning
 - Optional: `jq` for JSON parsing in CI checks
 - Optional: `lsof` for detailed process network info
