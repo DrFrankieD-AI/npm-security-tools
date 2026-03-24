@@ -29,6 +29,9 @@ Thumbs.db
 /test-output/
 /coverage/
 
+# npm
+node_modules/
+
 # Local configuration (user-specific)
 .env
 .env.local
