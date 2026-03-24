@@ -1,0 +1,61 @@
+{
+  "name": "npm-security-tools",
+  "version": "1.1.0",
+  "description": "Detect npm supply chain attacks (Shai-Hulud, CanisterWorm, GlassWorm) with zero Node.js dependencies",
+  "bin": {
+    "npm-security-tools": "./bin/cli.js",
+    "detect-shai-hulud": "./bin/detect-shai-hulud.js",
+    "detect-canisterworm": "./bin/detect-canisterworm.js",
+    "detect-glassworm": "./bin/detect-glassworm.js",
+    "npm-hardening": "./bin/npm-hardening.js",
+    "npm-network-monitor": "./bin/monitor-npm-network.js",
+    "ci-security-check": "./bin/ci-security-check.js"
+  },
+  "scripts": {
+    "test": "bash -n detect-shai-hulud.sh && bash -n detect-canisterworm.sh && bash -n detect-glassworm.sh && bash -n npm-hardening.sh && bash -n monitor-npm-network.sh && bash -n ci-security-check.sh && echo 'All scripts pass syntax check'"
+  },
+  "keywords": [
+    "security",
+    "npm",
+    "supply-chain",
+    "malware",
+    "detection",
+    "shai-hulud",
+    "canisterworm",
+    "glassworm",
+    "devsecops",
+    "audit",
+    "cli",
+    "scanner",
+    "ioc"
+  ],
+  "author": "DrFrankieD2023",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://gitlab.com/DrFrankieD2023/npm-security-tools.git"
+  },
+  "homepage": "https://gitlab.com/DrFrankieD2023/npm-security-tools",
+  "bugs": {
+    "url": "https://gitlab.com/DrFrankieD2023/npm-security-tools/-/issues"
+  },
+  "engines": {
+    "node": ">=16"
+  },
+  "os": [
+    "linux",
+    "darwin"
+  ],
+  "files": [
+    "bin/",
+    "lib/",
+    "detect-shai-hulud.sh",
+    "detect-canisterworm.sh",
+    "detect-glassworm.sh",
+    "npm-hardening.sh",
+    "monitor-npm-network.sh",
+    "ci-security-check.sh",
+    "README.md",
+    "LICENSE"
+  ]
+}

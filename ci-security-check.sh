@@ -5,7 +5,7 @@
 # Run this script in CI/CD pipelines to detect potential supply chain
 # compromises before deployment.
 #
-# Usage: ./ci-security-check.sh [project-dir]
+# Usage: ./ci-security-check.sh [--format json|text] [project-dir]
 #
 # Exit codes:
 #   0 - All checks passed
@@ -15,161 +15,183 @@
 
 set -euo pipefail
 
-RED='\033[0;31m'
-YELLOW='\033[1;33m'
-GREEN='\033[0;32m'
-BLUE='\033[0;34m'
-NC='\033[0m'
+# Source shared output library
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$SCRIPT_DIR/lib/output.sh"
+
+# Parse --format flag first, then re-set remaining args
+eval "$(parse_format_flag "$@")"
 
 PROJECT_DIR="${1:-.}"
-CRITICAL=0
-WARNINGS=0
 
-echo "========================================"
-echo -e "${BLUE}CI/CD npm Security Check${NC}"
-echo "========================================"
-echo "Project: $PROJECT_DIR"
-echo "Date: $(date)"
-echo ""
+step_msg "========================================"
+step_msg "${BLUE}CI/CD npm Security Check${NC}"
+step_msg "========================================"
+step_msg "Project: $PROJECT_DIR"
+step_msg "Date: $(date)"
+step_msg ""
 
 cd "$PROJECT_DIR"
 
 # --------------------------------------------------------------------------
 # 1. Check for lockfile
 # --------------------------------------------------------------------------
-echo -e "${BLUE}[1/10] Checking for lockfile...${NC}"
+step_msg "${BLUE}[1/10] Checking for lockfile...${NC}"
 if [[ -f "package-lock.json" ]]; then
-    echo -e "  ${GREEN}✓ package-lock.json found${NC}"
+    step_ok "package-lock.json found"
 elif [[ -f "yarn.lock" ]]; then
-    echo -e "  ${GREEN}✓ yarn.lock found${NC}"
+    step_ok "yarn.lock found"
 elif [[ -f "pnpm-lock.yaml" ]]; then
-    echo -e "  ${GREEN}✓ pnpm-lock.yaml found${NC}"
+    step_ok "pnpm-lock.yaml found"
 else
-    echo -e "  ${RED}✗ No lockfile found - dependencies not pinned!${NC}"
-    CRITICAL=$((CRITICAL + 1))
+    finding "critical" "No lockfile found - dependencies not pinned!"
 fi
 
 # --------------------------------------------------------------------------
 # 2. Check lockfile for integrity
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[2/10] Verifying lockfile integrity...${NC}"
+step_msg "\n${BLUE}[2/10] Verifying lockfile integrity...${NC}"
 if [[ -f "package-lock.json" ]]; then
-    # Check for resolved URLs pointing to non-registry locations
     suspicious_urls=$(grep -E '"resolved":\s*"https?://' package-lock.json | \
         grep -vE 'registry\.npmjs\.org|registry\.yarnpkg\.com|npm\.pkg\.github\.com' | \
         head -5 || true)
 
     if [[ -n "$suspicious_urls" ]]; then
-        echo -e "  ${YELLOW}! Found non-standard registry URLs:${NC}"
-        echo "$suspicious_urls" | sed 's/^/    /'
-        WARNINGS=$((WARNINGS + 1))
+        finding "warning" "Found non-standard registry URLs in lockfile" "$suspicious_urls"
     else
-        echo -e "  ${GREEN}✓ All packages from standard registries${NC}"
+        step_ok "All packages from standard registries"
     fi
 fi
 
 # --------------------------------------------------------------------------
 # 3. Check for suspicious preinstall/postinstall scripts
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[3/10] Checking for suspicious lifecycle scripts...${NC}"
+step_msg "\n${BLUE}[3/10] Checking for suspicious lifecycle scripts...${NC}"
 
-# Patterns commonly used by malware (Shai-Hulud and CanisterWorm)
 MALICIOUS_PATTERNS='curl\s+.*\|.*sh|wget\s+.*\|.*sh|eval\s*\(|base64\s+-d|/dev/tcp|nc\s+-e|bash\s+-i|python.*-c|systemctl|\.service'
 
 suspicious_scripts=$(find node_modules -name "package.json" -exec \
     grep -l -E '"(preinstall|postinstall|preuninstall|postuninstall)"' {} \; 2>/dev/null | head -20 || true)
 
 if [[ -n "$suspicious_scripts" ]]; then
-    echo -e "  ${YELLOW}! Found packages with lifecycle scripts:${NC}"
-
+    step_msg "  ${YELLOW}! Found packages with lifecycle scripts:${NC}"
     for pkg in $suspicious_scripts; do
         pkg_name=$(dirname "$pkg" | sed 's|node_modules/||')
-        scripts=$(grep -oE '"(preinstall|postinstall)"\s*:\s*"[^"]*"' "$pkg" 2>/dev/null || true)
-
-        # Check for malicious patterns
         if grep -qE "$MALICIOUS_PATTERNS" "$pkg" 2>/dev/null; then
-            echo -e "    ${RED}✗ CRITICAL: $pkg_name contains suspicious patterns${NC}"
-            CRITICAL=$((CRITICAL + 1))
+            finding "critical" "$pkg_name contains suspicious lifecycle script patterns"
         else
-            echo -e "    ${YELLOW}? $pkg_name has lifecycle scripts${NC}"
+            step_msg "    ${YELLOW}? $pkg_name has lifecycle scripts${NC}"
         fi
     done
 else
-    echo -e "  ${GREEN}✓ No suspicious lifecycle scripts found${NC}"
+    step_ok "No suspicious lifecycle scripts found"
 fi
 
 # --------------------------------------------------------------------------
 # 4. Check for Shai-Hulud specific IOCs
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[4/10] Checking for Shai-Hulud 2.0 indicators...${NC}"
+step_msg "\n${BLUE}[4/10] Checking for Shai-Hulud 2.0 indicators...${NC}"
 
 hulud_files=$(find node_modules -type f \( -name "setup_bun.js" -o -name "bun_environment.js" \) 2>/dev/null || true)
 
 if [[ -n "$hulud_files" ]]; then
-    echo -e "  ${RED}✗ CRITICAL: Shai-Hulud malware files detected!${NC}"
-    echo "$hulud_files" | sed 's/^/    /'
-    CRITICAL=$((CRITICAL + 1))
+    finding "critical" "Shai-Hulud malware files detected!" $hulud_files
 else
-    echo -e "  ${GREEN}✓ No Shai-Hulud indicators found${NC}"
+    step_ok "No Shai-Hulud indicators found"
 fi
 
 # --------------------------------------------------------------------------
 # 5. Check for CanisterWorm IOCs
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[5/10] Checking for CanisterWorm indicators...${NC}"
+step_msg "\n${BLUE}[5/10] Checking for CanisterWorm indicators...${NC}"
 
-# Known compromised scopes and packages
 CANISTERWORM_SCOPES=("@EmilGroup" "@opengov")
 CANISTERWORM_PACKAGES=("@teale.io/eslint-config" "@airtm/uuid-base32" "@pypestream/floating-ui-dom")
 MALICIOUS_CANISTERS=("tdtqy-oyaaa-aaaae-af2dq-cai")
 
 canister_issues=0
 
-# Check for compromised package scopes
 for scope in "${CANISTERWORM_SCOPES[@]}"; do
     if [[ -d "node_modules/$scope" ]]; then
-        echo -e "  ${RED}✗ CRITICAL: Found compromised scope: $scope${NC}"
-        ls "node_modules/$scope" 2>/dev/null | sed 's/^/    /'
+        pkgs=$(ls "node_modules/$scope" 2>/dev/null | tr '\n' ', ' || true)
+        finding "critical" "Found compromised scope: $scope" "Packages: $pkgs"
         canister_issues=$((canister_issues + 1))
     fi
 done
 
-# Check for specific compromised packages
 for pkg in "${CANISTERWORM_PACKAGES[@]}"; do
     if [[ -d "node_modules/$pkg" ]]; then
-        echo -e "  ${RED}✗ CRITICAL: Found compromised package: $pkg${NC}"
+        finding "critical" "Found compromised package: $pkg"
         canister_issues=$((canister_issues + 1))
     fi
 done
 
-# Scan for ICP canister references (C2 infrastructure)
 for canister_id in "${MALICIOUS_CANISTERS[@]}"; do
     canister_refs=$(grep -rl "$canister_id" node_modules/ 2>/dev/null | head -5 || true)
     if [[ -n "$canister_refs" ]]; then
-        echo -e "  ${RED}✗ CRITICAL: Found ICP canister C2 reference ($canister_id)${NC}"
-        echo "$canister_refs" | sed 's/^/    /'
+        finding "critical" "Found ICP canister C2 reference ($canister_id)" $canister_refs
         canister_issues=$((canister_issues + 1))
     fi
 done
 
-# Check for ICP infrastructure URLs in dependencies
 icp_refs=$(grep -rlE "ic0\.app|icp0\.io|raw\.icp0\.io" node_modules/ 2>/dev/null | head -5 || true)
 if [[ -n "$icp_refs" ]]; then
-    echo -e "  ${YELLOW}! Found ICP infrastructure references (review manually):${NC}"
-    echo "$icp_refs" | sed 's/^/    /'
-    WARNINGS=$((WARNINGS + 1))
+    finding "warning" "Found ICP infrastructure references (review manually)" $icp_refs
 fi
 
-if [[ $canister_issues -gt 0 ]]; then
-    CRITICAL=$((CRITICAL + canister_issues))
-elif [[ -z "$icp_refs" ]]; then
-    echo -e "  ${GREEN}✓ No CanisterWorm indicators found${NC}"
+if [[ $canister_issues -eq 0 ]] && [[ -z "$icp_refs" ]]; then
+    step_ok "No CanisterWorm indicators found"
 fi
 
 # --------------------------------------------------------------------------
-# 6. Run npm audit
+# 6. Check for GlassWorm IOCs (invisible Unicode payloads)
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[6/10] Running npm audit...${NC}"
+step_msg "\n${BLUE}[6/10] Checking for GlassWorm indicators...${NC}"
+
+GLASSWORM_PACKAGES=("@aifabrix/miso-client" "@iflow-mcp/watercrawl-watercrawl-mcp")
+GLASSWORM_MARKER="lzcdrtfxyqiplpd"
+
+glassworm_issues=0
+
+# Check for known compromised packages
+for pkg in "${GLASSWORM_PACKAGES[@]}"; do
+    if [[ -d "node_modules/$pkg" ]]; then
+        finding "critical" "Found compromised GlassWorm package: $pkg"
+        glassworm_issues=$((glassworm_issues + 1))
+    fi
+done
+
+# Check for invisible Unicode (PUA characters) in JS files
+unicode_count=$(
+    set +o pipefail
+    grep -rlP '[\x{FE00}-\x{FE0F}]|[\x{E0100}-\x{E01EF}]' node_modules/ --include="*.js" --include="*.ts" 2>/dev/null | wc -l | tr -d '[:space:]'
+) || true
+unicode_count=${unicode_count:-0}
+if [[ -n "$unicode_count" && "$unicode_count" -gt 0 ]] 2>/dev/null; then
+    files=$(
+        set +o pipefail
+        grep -rlP '[\x{FE00}-\x{FE0F}]|[\x{E0100}-\x{E01EF}]' node_modules/ --include="*.js" --include="*.ts" 2>/dev/null | head -5
+    ) || true
+    finding "critical" "Found $unicode_count files with invisible Unicode payloads" $files
+    glassworm_issues=$((glassworm_issues + 1))
+fi
+
+# Check for GlassWorm marker variable
+marker_count=$(grep -rl "$GLASSWORM_MARKER" node_modules/ --include="*.js" --include="*.ts" 2>/dev/null | wc -l | tr -d '[:space:]' || echo "0")
+marker_count=${marker_count:-0}
+if [[ -n "$marker_count" && "$marker_count" -gt 0 ]] 2>/dev/null; then
+    finding "critical" "Found GlassWorm marker variable in $marker_count files"
+    glassworm_issues=$((glassworm_issues + 1))
+fi
+
+if [[ $glassworm_issues -eq 0 ]]; then
+    step_ok "No GlassWorm indicators found"
+fi
+
+# --------------------------------------------------------------------------
+# 7. Run npm audit
+# --------------------------------------------------------------------------
+step_msg "\n${BLUE}[7/10] Running npm audit...${NC}"
 
 if command -v npm &>/dev/null; then
     audit_output=$(npm audit --json 2>/dev/null || true)
@@ -179,29 +201,26 @@ if command -v npm &>/dev/null; then
         high_count=$(echo "$audit_output" | jq -r '.metadata.vulnerabilities.high // 0' 2>/dev/null || echo "0")
 
         if [[ "$critical_count" -gt 0 ]]; then
-            echo -e "  ${RED}✗ Found $critical_count critical vulnerabilities${NC}"
-            CRITICAL=$((CRITICAL + critical_count))
+            finding "critical" "Found $critical_count critical vulnerabilities (npm audit)"
         fi
 
         if [[ "$high_count" -gt 0 ]]; then
-            echo -e "  ${YELLOW}! Found $high_count high vulnerabilities${NC}"
-            WARNINGS=$((WARNINGS + high_count))
+            finding "warning" "Found $high_count high vulnerabilities (npm audit)"
         fi
 
         if [[ "$critical_count" -eq 0 && "$high_count" -eq 0 ]]; then
-            echo -e "  ${GREEN}✓ No critical or high vulnerabilities${NC}"
+            step_ok "No critical or high vulnerabilities"
         fi
     fi
 else
-    echo -e "  ${YELLOW}! npm not available, skipping audit${NC}"
+    step_msg "  ${YELLOW}! npm not available, skipping audit${NC}"
 fi
 
 # --------------------------------------------------------------------------
-# 7. Check for typosquatting indicators
+# 8. Check for typosquatting indicators
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[7/10] Checking for potential typosquatting...${NC}"
+step_msg "\n${BLUE}[8/10] Checking for potential typosquatting...${NC}"
 
-# Common legitimate packages and their typosquat variants
 declare -A TYPOSQUATS=(
     ["lodash"]="loadash|l0dash|lodas"
     ["express"]="expres|expresss|exppress"
@@ -217,117 +236,88 @@ if [[ -f "package-lock.json" ]]; then
         pattern="${TYPOSQUATS[$legit]}"
         matches=$(grep -oE "\"($pattern)\"" package-lock.json 2>/dev/null || true)
         if [[ -n "$matches" ]]; then
-            echo -e "  ${RED}✗ Potential typosquat detected: $matches (legitimate: $legit)${NC}"
+            finding "critical" "Potential typosquat detected: $matches (legitimate: $legit)"
             typosquat_found=$((typosquat_found + 1))
         fi
     done
 fi
 
 if [[ $typosquat_found -eq 0 ]]; then
-    echo -e "  ${GREEN}✓ No obvious typosquatting detected${NC}"
-else
-    CRITICAL=$((CRITICAL + typosquat_found))
+    step_ok "No obvious typosquatting detected"
 fi
 
 # --------------------------------------------------------------------------
-# 8. Check package.json for suspicious dependencies
+# 9. Check package.json for suspicious dependencies
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[8/10] Checking package.json...${NC}"
+step_msg "\n${BLUE}[9/10] Checking package.json...${NC}"
 
 if [[ -f "package.json" ]]; then
-    # Check for git dependencies (could be compromised)
     git_deps=$(grep -E '"git\+|"git://|"github:' package.json 2>/dev/null | wc -l | tr -d '[:space:]')
     git_deps=${git_deps:-0}
 
     if [[ "$git_deps" -gt 0 ]]; then
-        echo -e "  ${YELLOW}! Found $git_deps git-based dependencies (verify these manually)${NC}"
-        WARNINGS=$((WARNINGS + 1))
+        finding "warning" "Found $git_deps git-based dependencies (verify these manually)"
     else
-        echo -e "  ${GREEN}✓ No git-based dependencies${NC}"
+        step_ok "No git-based dependencies"
     fi
 
-    # Check for file: dependencies
     file_deps=$(grep -E '"file:' package.json 2>/dev/null | wc -l | tr -d '[:space:]')
     file_deps=${file_deps:-0}
-
     if [[ "$file_deps" -gt 0 ]]; then
-        echo -e "  ${YELLOW}! Found $file_deps local file dependencies${NC}"
+        finding "info" "Found $file_deps local file dependencies"
     fi
 else
-    echo -e "  ${RED}✗ No package.json found${NC}"
-    CRITICAL=$((CRITICAL + 1))
+    finding "critical" "No package.json found"
 fi
 
 # --------------------------------------------------------------------------
-# 9. Check node_modules size anomalies
+# 10. Check node_modules size anomalies
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[9/10] Checking for size anomalies...${NC}"
+step_msg "\n${BLUE}[10/10] Checking for size anomalies...${NC}"
 
 if [[ -d "node_modules" ]]; then
-    # Find unusually large packages (>50MB) that might contain embedded malware
     large_packages=$(find node_modules -maxdepth 2 -type d -exec du -sm {} \; 2>/dev/null | \
         awk '$1 > 50 {print $2 " (" $1 "MB)"}' | head -5 || true)
 
     if [[ -n "$large_packages" ]]; then
-        echo -e "  ${YELLOW}! Found unusually large packages:${NC}"
-        echo "$large_packages" | sed 's/^/    /'
-        WARNINGS=$((WARNINGS + 1))
+        finding "warning" "Found unusually large packages" $large_packages
     else
-        echo -e "  ${GREEN}✓ No size anomalies detected${NC}"
+        step_ok "No size anomalies detected"
     fi
 else
-    echo -e "  ${YELLOW}! node_modules not found (run npm ci first)${NC}"
-fi
-
-# --------------------------------------------------------------------------
-# 10. Check for compromised package scopes in lockfile
-# --------------------------------------------------------------------------
-echo -e "\n${BLUE}[10/10] Checking lockfile for compromised package references...${NC}"
-
-compromised_lockfile=0
-if [[ -f "package-lock.json" ]]; then
-    for scope in "${CANISTERWORM_SCOPES[@]}"; do
-        scope_matches=$(grep -c "\"$scope/" package-lock.json 2>/dev/null || echo "0")
-        scope_matches=$(echo "$scope_matches" | tr -d '[:space:]')
-        if [[ "$scope_matches" -gt 0 ]]; then
-            echo -e "  ${RED}✗ CRITICAL: Lockfile references compromised scope $scope ($scope_matches occurrences)${NC}"
-            compromised_lockfile=$((compromised_lockfile + 1))
-        fi
-    done
-    for pkg in "${CANISTERWORM_PACKAGES[@]}"; do
-        if grep -q "\"$pkg\"" package-lock.json 2>/dev/null; then
-            echo -e "  ${RED}✗ CRITICAL: Lockfile references compromised package $pkg${NC}"
-            compromised_lockfile=$((compromised_lockfile + 1))
-        fi
-    done
-fi
-
-if [[ $compromised_lockfile -gt 0 ]]; then
-    CRITICAL=$((CRITICAL + compromised_lockfile))
-else
-    echo -e "  ${GREEN}✓ No compromised package references in lockfile${NC}"
+    step_msg "  ${YELLOW}! node_modules not found (run npm ci first)${NC}"
 fi
 
 # --------------------------------------------------------------------------
 # Summary
 # --------------------------------------------------------------------------
-echo ""
-echo "========================================"
-echo "SECURITY CHECK SUMMARY"
-echo "========================================"
-echo "Critical issues: $CRITICAL"
-echo "Warnings: $WARNINGS"
-echo ""
+step_msg ""
+step_msg "========================================"
+step_msg "SECURITY CHECK SUMMARY"
+step_msg "========================================"
+step_msg "Critical issues: $_CRITICAL"
+step_msg "Warnings: $_WARNINGS"
+step_msg ""
 
-if [[ $CRITICAL -gt 0 ]]; then
-    echo -e "${RED}✗ FAILED - Critical security issues found!${NC}"
-    echo "Do NOT deploy this build."
-    exit 2
-elif [[ $WARNINGS -gt 0 ]]; then
-    echo -e "${YELLOW}⚠ PASSED WITH WARNINGS${NC}"
-    echo "Review warnings before deploying."
-    exit 1
-else
-    echo -e "${GREEN}✓ PASSED - No security issues detected${NC}"
-    exit 0
+_exit_code=0
+if [[ $_CRITICAL -gt 0 ]]; then
+    _exit_code=2
+elif [[ $_WARNINGS -gt 0 ]]; then
+    _exit_code=1
 fi
+
+if [[ "$OUTPUT_FORMAT" == "text" ]]; then
+    if [[ $_CRITICAL -gt 0 ]]; then
+        echo -e "${RED}FAILED - Critical security issues found!${NC}"
+        echo "Do NOT deploy this build."
+    elif [[ $_WARNINGS -gt 0 ]]; then
+        echo -e "${YELLOW}PASSED WITH WARNINGS${NC}"
+        echo "Review warnings before deploying."
+    else
+        echo -e "${GREEN}PASSED - No security issues detected${NC}"
+    fi
+fi
+
+output_results "ci-security-check" "$PROJECT_DIR" || _exit_code=$?
+
+exit $_exit_code

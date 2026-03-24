@@ -1,0 +1,8 @@
+.claude/
+.git/
+.gitignore
+.trackerignore
+HANDOFF.md
+CONTRIBUTING.md
+CODE_OF_CONDUCT.md
+SECURITY.md

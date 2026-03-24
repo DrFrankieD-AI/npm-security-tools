@@ -11,7 +11,7 @@
 #   - Unit42 (Palo Alto Networks)
 #   - Elastic Security
 #
-# Usage: ./detect-shai-hulud.sh [--scan-path /path/to/scan]
+# Usage: ./detect-shai-hulud.sh [--scan-path /path] [--quick] [--format json|text]
 #
 # Exit codes:
 #   0 - Clean, no malware detected
@@ -21,16 +21,12 @@
 
 set -euo pipefail
 
-# Colors for output
-RED='\033[0;31m'
-YELLOW='\033[1;33m'
-GREEN='\033[0;32m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
+# Source shared output library
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$SCRIPT_DIR/lib/output.sh"
 
-# Counters
-FOUND=0
-CRITICAL=0
+# Parse --format flag first, then re-set remaining args
+eval "$(parse_format_flag "$@")"
 
 # Default scan path and mode
 SCAN_PATH="$HOME"
@@ -55,6 +51,7 @@ while [[ $# -gt 0 ]]; do
             echo "Options:"
             echo "  --scan-path PATH  Directory to scan (default: \$HOME)"
             echo "  --quick           Quick scan (skips large cache directories)"
+            echo "  --format FORMAT   Output format: text (default) or json"
             echo "  --help, -h        Show this help message"
             echo ""
             echo "Note: Full scan may take 10-15 minutes. Use --quick for faster"
@@ -94,71 +91,66 @@ check_hash() {
     return 1
 }
 
-echo "========================================"
-echo -e "${BLUE}Shai-Hulud 2.0 Worm Detection Scanner${NC}"
-echo "========================================"
-echo "Scan path: $SCAN_PATH"
-echo "Scan started: $(date)"
-echo ""
+step_msg "========================================"
+step_msg "${BLUE}Shai-Hulud 2.0 Worm Detection Scanner${NC}"
+step_msg "========================================"
+step_msg "Scan path: $SCAN_PATH"
+step_msg "Scan started: $(date)"
+step_msg ""
 
 # --------------------------------------------------------------------------
 # [1/7] Scan for malicious files by name
 # --------------------------------------------------------------------------
-echo -e "${BLUE}[1/7] Scanning for malicious files...${NC}"
+step_msg "${BLUE}[1/7] Scanning for malicious files...${NC}"
+step1_found=0
 for pattern in "setup_bun.js" "bun_environment.js"; do
     while IFS= read -r -d '' file; do
-        echo -e "  ${RED}CRITICAL: Found malicious file: $file${NC}"
-        CRITICAL=$((CRITICAL + 1))
-
         # Verify hash
+        hash_info=""
         if command -v sha256sum &> /dev/null; then
             file_hash=$(sha256sum "$file" 2>/dev/null | cut -d' ' -f1)
             if check_hash "$file_hash"; then
-                echo -e "    ${RED}CONFIRMED: Hash matches known malware${NC}"
-                echo "    Hash: $file_hash"
+                hash_info="CONFIRMED hash match: $file_hash"
             else
-                echo -e "    ${YELLOW}Hash does not match known variants (may be new variant)${NC}"
-                echo "    Hash: $file_hash"
+                hash_info="Unknown variant hash: $file_hash"
             fi
         fi
+        finding "critical" "Found malicious file: $file" "$hash_info"
+        step1_found=$((step1_found + 1))
     done < <(find "$SCAN_PATH" -type f -name "$pattern" -print0 2>/dev/null)
 done
 
-if [[ $CRITICAL -eq 0 ]]; then
-    echo -e "  ${GREEN}OK: No malicious files found${NC}"
+if [[ $step1_found -eq 0 ]]; then
+    step_ok "No malicious files found"
 fi
 
 # --------------------------------------------------------------------------
 # [2/7] Check for malware installation directory
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[2/7] Checking for malware installation directory...${NC}"
+step_msg "\n${BLUE}[2/7] Checking for malware installation directory...${NC}"
 if [[ -d "$HOME/.dev-env" ]]; then
-    echo -e "  ${RED}WARNING: Found $HOME/.dev-env/ (malware runner directory)${NC}"
-    ls -la "$HOME/.dev-env/" 2>/dev/null || true
-    FOUND=$((FOUND + 1))
+    dir_contents=$(ls -la "$HOME/.dev-env/" 2>/dev/null || echo "(unable to list)")
+    finding "warning" "Found $HOME/.dev-env/ (malware runner directory)" "$dir_contents"
 else
-    echo -e "  ${GREEN}OK: No .dev-env directory found${NC}"
+    step_ok "No .dev-env directory found"
 fi
 
 # --------------------------------------------------------------------------
 # [3/7] Scan caches for suspicious strings
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[3/7] Scanning caches for suspicious strings...${NC}"
+step_msg "\n${BLUE}[3/7] Scanning caches for suspicious strings...${NC}"
 
 if $QUICK_MODE; then
-    echo -e "  ${YELLOW}(Quick mode - scanning npm/nvm/yarn/pnpm only)${NC}"
+    step_msg "  ${YELLOW}(Quick mode - scanning npm/nvm/yarn/pnpm only)${NC}"
     CACHE_DIRS=("$HOME/.npm" "$HOME/.nvm" "$HOME/.yarn" "$HOME/.pnpm-store")
 else
-    echo -e "  ${YELLOW}(Full scan - this may take 10-15 minutes)${NC}"
+    step_msg "  ${YELLOW}(Full scan - this may take 10-15 minutes)${NC}"
     CACHE_DIRS=("$HOME/.cache" "$HOME/.npm" "$HOME/.nvm" "$HOME/.yarn" "$HOME/.pnpm-store")
 fi
-suspicious=0
 
 for cache_dir in "${CACHE_DIRS[@]}"; do
     if [[ -d "$cache_dir" ]]; then
-        echo -e "  Scanning $cache_dir..."
-        # Thorough recursive scan - security over speed
-        # Use subshell to isolate pipefail issues
+        step_msg "  Scanning $cache_dir..."
         count=$(
             set +o pipefail
             grep -rl "shai-hulud\|Second Coming\|trufflehog.*github" "$cache_dir" 2>/dev/null | \
@@ -166,148 +158,142 @@ for cache_dir in "${CACHE_DIRS[@]}"; do
         ) || true
         count=${count:-0}
         if [[ -n "$count" && "$count" -gt 0 ]] 2>/dev/null; then
-            echo -e "  ${YELLOW}WARNING: Found $count suspicious files in $cache_dir${NC}"
-            (
+            files=$(
                 set +o pipefail
                 grep -rl "shai-hulud\|Second Coming\|trufflehog.*github" "$cache_dir" 2>/dev/null | head -10
             ) || true
-            suspicious=$((suspicious + count))
+            finding "warning" "Found $count suspicious files in $cache_dir" $files
         else
-            echo -e "  ${GREEN}OK: $cache_dir clean${NC}"
+            step_ok "$cache_dir clean"
         fi
     fi
 done
 
-if [[ $suspicious -gt 0 ]]; then
-    FOUND=$((FOUND + suspicious))
-else
-    echo -e "  ${GREEN}OK: No suspicious strings in caches${NC}"
-fi
-
 # --------------------------------------------------------------------------
 # [4/7] Check for suspicious preinstall scripts
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[4/7] Checking for suspicious preinstall scripts...${NC}"
+step_msg "\n${BLUE}[4/7] Checking for suspicious preinstall scripts...${NC}"
 preinstall_count=0
 
 while IFS= read -r -d '' pkg_json; do
     if grep -q '"preinstall".*setup_bun\|"preinstall".*bun_environment' "$pkg_json" 2>/dev/null; then
-        echo -e "  ${RED}CRITICAL: Suspicious preinstall in: $pkg_json${NC}"
-        grep -A2 '"preinstall"' "$pkg_json" 2>/dev/null || true
+        script_content=$(grep -A2 '"preinstall"' "$pkg_json" 2>/dev/null || echo "(unable to read)")
+        finding "critical" "Suspicious preinstall in: $pkg_json" "$script_content"
         preinstall_count=$((preinstall_count + 1))
     fi
 done < <(find "$SCAN_PATH" -path "*/node_modules/*/package.json" -print0 2>/dev/null)
 
-if [[ $preinstall_count -gt 0 ]]; then
-    CRITICAL=$((CRITICAL + preinstall_count))
-else
-    echo -e "  ${GREEN}OK: No suspicious preinstall scripts found${NC}"
+if [[ $preinstall_count -eq 0 ]]; then
+    step_ok "No suspicious preinstall scripts found"
 fi
 
 # --------------------------------------------------------------------------
 # [5/7] Check GitHub for compromised repositories
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[5/7] Checking GitHub for compromised repositories...${NC}"
+step_msg "\n${BLUE}[5/7] Checking GitHub for compromised repositories...${NC}"
 if command -v gh &> /dev/null; then
     if gh auth status &> /dev/null 2>&1; then
         compromised_repos=$(gh repo list --json name,description -q \
             '.[] | select(.description != null) | select(.description | test("Second Coming|Shai.Hulud"; "i")) | .name' 2>/dev/null | wc -l || echo 0)
         compromised_repos=${compromised_repos:-0}
         if [[ $compromised_repos -gt 0 ]]; then
-            echo -e "  ${RED}CRITICAL: Found $compromised_repos repos with malware markers!${NC}"
-            gh repo list --json name,description -q \
-                '.[] | select(.description != null) | select(.description | test("Second Coming|Shai.Hulud"; "i")) | .name' 2>/dev/null
-            CRITICAL=$((CRITICAL + compromised_repos))
+            repo_names=$(gh repo list --json name,description -q \
+                '.[] | select(.description != null) | select(.description | test("Second Coming|Shai.Hulud"; "i")) | .name' 2>/dev/null || true)
+            finding "critical" "Found $compromised_repos repos with malware markers" $repo_names
         else
-            echo -e "  ${GREEN}OK: No compromised repos found in your account${NC}"
+            step_ok "No compromised repos found in your account"
         fi
     else
-        echo -e "  ${YELLOW}SKIPPED: gh CLI not authenticated (run 'gh auth login')${NC}"
+        step_msg "  ${YELLOW}SKIPPED: gh CLI not authenticated (run 'gh auth login')${NC}"
     fi
 else
-    echo -e "  ${YELLOW}SKIPPED: gh CLI not installed${NC}"
+    step_msg "  ${YELLOW}SKIPPED: gh CLI not installed${NC}"
 fi
 
 # --------------------------------------------------------------------------
 # [6/7] Check for credential exfiltration artifacts
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[6/7] Checking for credential exfiltration artifacts...${NC}"
+step_msg "\n${BLUE}[6/7] Checking for credential exfiltration artifacts...${NC}"
 exfil_count=0
 
 for exfil_file in "contents.json" "environment.json" "cloud.json"; do
     while IFS= read -r -d '' file; do
-        # Check if file contains credential-like data
         if grep -q "token\|password\|secret\|api_key\|apikey" "$file" 2>/dev/null; then
-            echo -e "  ${YELLOW}WARNING: Potential exfil artifact: $file${NC}"
+            finding "warning" "Potential exfil artifact: $file"
             exfil_count=$((exfil_count + 1))
         fi
     done < <(find "$SCAN_PATH" -maxdepth 4 -type f -name "$exfil_file" -print0 2>/dev/null)
 done
 
-if [[ $exfil_count -gt 0 ]]; then
-    FOUND=$((FOUND + exfil_count))
-else
-    echo -e "  ${GREEN}OK: No exfiltration artifacts found${NC}"
+if [[ $exfil_count -eq 0 ]]; then
+    step_ok "No exfiltration artifacts found"
 fi
 
 # --------------------------------------------------------------------------
 # [7/7] Check npm token and recent activity
 # --------------------------------------------------------------------------
-echo -e "\n${BLUE}[7/7] Checking npm configuration...${NC}"
+step_msg "\n${BLUE}[7/7] Checking npm configuration...${NC}"
 if command -v npm &> /dev/null; then
-    # Check if ignore-scripts is enabled
     ignore_scripts=$(npm config get ignore-scripts 2>/dev/null || echo "false")
     if [[ "$ignore_scripts" == "true" ]]; then
-        echo -e "  ${GREEN}OK: ignore-scripts is enabled${NC}"
+        step_ok "ignore-scripts is enabled"
     else
-        echo -e "  ${YELLOW}RECOMMENDATION: Consider enabling 'npm config set ignore-scripts true'${NC}"
+        finding "info" "Consider enabling 'npm config set ignore-scripts true'"
     fi
 
-    # Check for tokens
     token_count=$(npm token list 2>/dev/null | grep -c "token" || echo "0")
     token_count=$(echo "$token_count" | tr -d '[:space:]')
     token_count=${token_count:-0}
     if [[ -n "$token_count" && "$token_count" -gt 0 ]] 2>/dev/null; then
-        echo -e "  ${YELLOW}INFO: Found $token_count npm tokens - review with 'npm token list'${NC}"
+        finding "info" "Found $token_count npm tokens - review with 'npm token list'"
     fi
 else
-    echo -e "  ${YELLOW}SKIPPED: npm not installed${NC}"
+    step_msg "  ${YELLOW}SKIPPED: npm not installed${NC}"
 fi
 
 # --------------------------------------------------------------------------
 # Summary
 # --------------------------------------------------------------------------
-echo ""
-echo "========================================"
-echo "SCAN COMPLETE"
-echo "========================================"
-echo "Scan finished: $(date)"
-echo ""
+step_msg ""
+step_msg "========================================"
+step_msg "SCAN COMPLETE"
+step_msg "========================================"
+step_msg "Scan finished: $(date)"
+step_msg ""
 
-if [[ $CRITICAL -gt 0 ]]; then
-    echo -e "${RED}🚨 CRITICAL: $CRITICAL confirmed malware indicators found!${NC}"
-    echo ""
-    echo "IMMEDIATE ACTIONS REQUIRED:"
-    echo "  1. Disconnect from network immediately"
-    echo "  2. Revoke ALL npm tokens:"
-    echo "     npm token list && npm token revoke <token-id>"
-    echo "  3. Revoke ALL GitHub PATs:"
-    echo "     https://github.com/settings/tokens"
-    echo "  4. Rotate SSH keys"
-    echo "  5. Check for unauthorized npm publishes:"
-    echo "     npm access ls-packages"
-    echo "  6. Review GitHub for unauthorized repos/commits"
-    echo "  7. Consider credential rotation for cloud providers"
-    echo ""
-    exit 2
-elif [[ $FOUND -gt 0 ]]; then
-    echo -e "${YELLOW}⚠️  WARNING: $FOUND suspicious items found${NC}"
-    echo "Manual investigation recommended."
-    exit 1
-else
-    echo -e "${GREEN}✅ All clean - no worm artifacts detected${NC}"
-    echo ""
-    echo "TIP: Also run ./detect-canisterworm.sh to check for the"
-    echo "     CanisterWorm supply chain attack (March 2026)."
-    exit 0
+_exit_code=0
+if [[ $_CRITICAL -gt 0 ]]; then
+    _exit_code=2
+elif [[ $_WARNINGS -gt 0 ]]; then
+    _exit_code=1
 fi
+
+if [[ "$OUTPUT_FORMAT" == "text" ]]; then
+    if [[ $_CRITICAL -gt 0 ]]; then
+        echo -e "${RED}CRITICAL: $_CRITICAL confirmed malware indicators found!${NC}"
+        echo ""
+        echo "IMMEDIATE ACTIONS REQUIRED:"
+        echo "  1. Disconnect from network immediately"
+        echo "  2. Revoke ALL npm tokens:"
+        echo "     npm token list && npm token revoke <token-id>"
+        echo "  3. Revoke ALL GitHub PATs:"
+        echo "     https://github.com/settings/tokens"
+        echo "  4. Rotate SSH keys"
+        echo "  5. Check for unauthorized npm publishes:"
+        echo "     npm access ls-packages"
+        echo "  6. Review GitHub for unauthorized repos/commits"
+        echo "  7. Consider credential rotation for cloud providers"
+        echo ""
+    elif [[ $_WARNINGS -gt 0 ]]; then
+        echo -e "${YELLOW}WARNING: $_WARNINGS suspicious items found${NC}"
+        echo "Manual investigation recommended."
+    else
+        echo -e "${GREEN}All clean - no worm artifacts detected${NC}"
+        echo ""
+        echo "TIP: Also run ./detect-canisterworm.sh and ./detect-glassworm.sh"
+    fi
+fi
+
+output_results "detect-shai-hulud" "$SCAN_PATH" || _exit_code=$?
+
+exit $_exit_code
